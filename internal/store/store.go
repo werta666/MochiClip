@@ -150,12 +150,83 @@ type PostRecord struct {
 
 type AccountRecord struct {
 	ID            string `json:"id"`
-	Platform      string `json:"platform"` // douyin | xiaohongshu
+	Platform      string `json:"platform"` // douyin | xiaohongshu | ...
 	Name          string `json:"name"`
 	CookiePath    string `json:"cookiePath"`
 	Status        string `json:"status"` // online | expired | pending | unknown
 	LastCheckedAt string `json:"lastCheckedAt"`
 	CreatedAt     string `json:"createdAt"`
+}
+
+// AccountSnapshot stores the latest synced profile & overview metrics for one bound account.
+type AccountSnapshot struct {
+	AccountID          string `json:"accountID"`
+	Platform           string `json:"platform"`
+	Nickname           string `json:"nickname"`
+	UniqueID           string `json:"uniqueID"`
+	AvatarURL          string `json:"avatarURL"`
+	Signature          string `json:"signature"`
+	FollowerCount      int64  `json:"followerCount"`
+	FollowingCount     int64  `json:"followingCount"`
+	TotalLiked         int64  `json:"totalLiked"`
+	WorkCount          int64  `json:"workCount"`
+	RecentPlayCount    int64  `json:"recentPlayCount"`
+	RecentLikeCount    int64  `json:"recentLikeCount"`
+	RecentCommentCount int64  `json:"recentCommentCount"`
+	RecentShareCount   int64  `json:"recentShareCount"`
+	RecentFansDelta    int64  `json:"recentFansDelta"`
+	ProfileVisits      int64  `json:"profileVisits"`
+	FetchedAt          string `json:"fetchedAt"`
+}
+
+// AccountWork stores per-video/post performance metrics for one bound account.
+type AccountWork struct {
+	AccountID    string  `json:"accountID"`
+	WorkID       string  `json:"workID"`
+	Title        string  `json:"title"`
+	CoverURL     string  `json:"coverURL"`
+	ShareURL     string  `json:"shareURL"`
+	PublishedAt  string  `json:"publishedAt"`
+	DurationSec  float64 `json:"durationSec"`
+	StatusText   string  `json:"statusText"`
+	PlayCount    int64   `json:"playCount"`
+	LikeCount    int64   `json:"likeCount"`
+	CommentCount int64   `json:"commentCount"`
+	ShareCount   int64   `json:"shareCount"`
+	CollectCount int64   `json:"collectCount"`
+	FinishRate        float64 `json:"finishRate"`
+	FinishRate5s      float64 `json:"finishRate5s"`
+	BounceRate2s      float64 `json:"bounceRate2s"`
+	AvgPlaySec        float64 `json:"avgPlaySec"`
+	AvgViewProportion float64 `json:"avgViewProportion"`
+	FanViewProportion float64 `json:"fanViewProportion"`
+	CoverShow         int64   `json:"coverShow"`
+	HomepageVisits    int64   `json:"homepageVisits"`
+}
+
+// AccountAIReport stores cached AI diagnosis or works retention review for an account.
+type AccountAIReport struct {
+	AccountID   string `json:"accountID"`
+	ReportType  string `json:"reportType"` // account | works
+	ModelName   string `json:"modelName"`
+	ContentJSON string `json:"contentJSON"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+// HotTrendItem stores one trending topic or featured hot video item.
+type HotTrendItem struct {
+	Source     string `json:"source"` // douyin_hot | douyin_treasure
+	RankIdx    int    `json:"rankIdx"`
+	Title      string `json:"title"`
+	HotValue   int64  `json:"hotValue"`
+	Label      string `json:"label"`
+	BoardName  string `json:"boardName"`
+	TimeText   string `json:"timeText"`
+	CoverURL   string `json:"coverURL"`
+	AuthorName string `json:"authorName"`
+	LikeCount  int64  `json:"likeCount"`
+	TargetURL  string `json:"targetURL"`
+	FetchedAt  string `json:"fetchedAt"`
 }
 
 type PublishJob struct {
@@ -459,6 +530,76 @@ CREATE TABLE IF NOT EXISTS copy_skills (
 	updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS account_snapshots (
+	account_id TEXT PRIMARY KEY,
+	platform TEXT NOT NULL DEFAULT '',
+	nickname TEXT NOT NULL DEFAULT '',
+	unique_id TEXT NOT NULL DEFAULT '',
+	avatar_url TEXT NOT NULL DEFAULT '',
+	signature TEXT NOT NULL DEFAULT '',
+	follower_count INTEGER NOT NULL DEFAULT 0,
+	following_count INTEGER NOT NULL DEFAULT 0,
+	total_liked INTEGER NOT NULL DEFAULT 0,
+	work_count INTEGER NOT NULL DEFAULT 0,
+	recent_play_count INTEGER NOT NULL DEFAULT 0,
+	recent_like_count INTEGER NOT NULL DEFAULT 0,
+	recent_comment_count INTEGER NOT NULL DEFAULT 0,
+	recent_share_count INTEGER NOT NULL DEFAULT 0,
+	recent_fans_delta INTEGER NOT NULL DEFAULT 0,
+	profile_visits INTEGER NOT NULL DEFAULT 0,
+	fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_works (
+	account_id TEXT NOT NULL,
+	work_id TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT '',
+	cover_url TEXT NOT NULL DEFAULT '',
+	share_url TEXT NOT NULL DEFAULT '',
+	published_at TEXT NOT NULL DEFAULT '',
+	duration_sec REAL NOT NULL DEFAULT 0,
+	status_text TEXT NOT NULL DEFAULT '',
+	play_count INTEGER NOT NULL DEFAULT 0,
+	like_count INTEGER NOT NULL DEFAULT 0,
+	comment_count INTEGER NOT NULL DEFAULT 0,
+	share_count INTEGER NOT NULL DEFAULT 0,
+	collect_count INTEGER NOT NULL DEFAULT 0,
+	finish_rate REAL NOT NULL DEFAULT 0,
+	avg_play_sec REAL NOT NULL DEFAULT 0,
+	bounce_rate_2s REAL NOT NULL DEFAULT 0,
+	finish_rate_5s REAL NOT NULL DEFAULT 0,
+	avg_view_proportion REAL NOT NULL DEFAULT 0,
+	fan_view_proportion REAL NOT NULL DEFAULT 0,
+	cover_show INTEGER NOT NULL DEFAULT 0,
+	homepage_visits INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (account_id, work_id)
+);
+
+CREATE TABLE IF NOT EXISTS account_ai_reports (
+	account_id TEXT NOT NULL,
+	report_type TEXT NOT NULL,
+	model_name TEXT NOT NULL DEFAULT '',
+	content_json TEXT NOT NULL DEFAULT '{}',
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (account_id, report_type)
+);
+
+CREATE TABLE IF NOT EXISTS hot_trends (
+	source TEXT NOT NULL,
+	rank_idx INTEGER NOT NULL,
+	title TEXT NOT NULL,
+	hot_value INTEGER NOT NULL DEFAULT 0,
+	label TEXT NOT NULL DEFAULT '',
+	board_name TEXT NOT NULL DEFAULT '',
+	time_text TEXT NOT NULL DEFAULT '',
+	cover_url TEXT NOT NULL DEFAULT '',
+	author_name TEXT NOT NULL DEFAULT '',
+	like_count INTEGER NOT NULL DEFAULT 0,
+	target_url TEXT NOT NULL DEFAULT '',
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (source, rank_idx)
+);
+
 CREATE TABLE IF NOT EXISTS llm_models (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
@@ -533,6 +674,26 @@ CREATE TABLE IF NOT EXISTS ai_gen_messages (
 	}
 	if err := s.ensureMediaModelColumn("max_duration_sec", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
+	}
+	for _, col := range []struct{ name, def string }{
+		{"bounce_rate_2s", "REAL NOT NULL DEFAULT 0"},
+		{"finish_rate_5s", "REAL NOT NULL DEFAULT 0"},
+		{"avg_view_proportion", "REAL NOT NULL DEFAULT 0"},
+		{"fan_view_proportion", "REAL NOT NULL DEFAULT 0"},
+		{"cover_show", "INTEGER NOT NULL DEFAULT 0"},
+		{"homepage_visits", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := s.ensureTableColumn("account_works", col.name, col.def); err != nil {
+			return err
+		}
+	}
+	for _, col := range []struct{ name, def string }{
+		{"board_name", "TEXT NOT NULL DEFAULT ''"},
+		{"time_text", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureTableColumn("hot_trends", col.name, col.def); err != nil {
+			return err
+		}
 	}
 	if err := s.seedDefaultTemplates(); err != nil {
 		return err
@@ -844,6 +1005,25 @@ func (s *Store) DeleteCopySkill(id string) error {
 }
 
 // LLM Models (multi-model chat/reasoning registry)
+
+func (s *Store) ensureTableColumn(tableName, colName, colDef string) error {
+	rows, err := s.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", tableName))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil && name == colName {
+			return nil
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", tableName, colName, colDef))
+	return err
+}
 
 func (s *Store) ensureMediaModelColumn(colName, colDef string) error {
 	rows, err := s.db.Query(`PRAGMA table_info(media_models)`)
@@ -1459,6 +1639,21 @@ func (s *Store) SaveSettings(cfg AppSettings) error {
 	return err
 }
 
+func (s *Store) GetKV(key string) (string, error) {
+	var val string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&val)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return val, err
+}
+
+func (s *Store) SetKV(key, val string) error {
+	_, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, val)
+	return err
+}
+
 // Videos
 
 func (s *Store) UpsertVideo(v VideoRecord) error {
@@ -1679,8 +1874,257 @@ func (s *Store) GetAccount(id string) (*AccountRecord, error) {
 }
 
 func (s *Store) DeleteAccount(id string) error {
-	_, err := s.db.Exec(`DELETE FROM accounts WHERE id = ?`, id)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM account_ai_reports WHERE account_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM account_works WHERE account_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM account_snapshots WHERE account_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM accounts WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Account analytics cache (isolated per account_id)
+
+func (s *Store) SaveAccountAnalytics(snap AccountSnapshot, works []AccountWork) error {
+	if snap.FetchedAt == "" {
+		snap.FetchedAt = time.Now().Format(time.RFC3339)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.Exec(`INSERT INTO account_snapshots (
+		account_id, platform, nickname, unique_id, avatar_url, signature,
+		follower_count, following_count, total_liked, work_count,
+		recent_play_count, recent_like_count, recent_comment_count, recent_share_count,
+		recent_fans_delta, profile_visits, fetched_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(account_id) DO UPDATE SET
+		platform = excluded.platform,
+		nickname = excluded.nickname,
+		unique_id = excluded.unique_id,
+		avatar_url = excluded.avatar_url,
+		signature = excluded.signature,
+		follower_count = excluded.follower_count,
+		following_count = excluded.following_count,
+		total_liked = excluded.total_liked,
+		work_count = excluded.work_count,
+		recent_play_count = excluded.recent_play_count,
+		recent_like_count = excluded.recent_like_count,
+		recent_comment_count = excluded.recent_comment_count,
+		recent_share_count = excluded.recent_share_count,
+		recent_fans_delta = excluded.recent_fans_delta,
+		profile_visits = excluded.profile_visits,
+		fetched_at = excluded.fetched_at`,
+		snap.AccountID, snap.Platform, snap.Nickname, snap.UniqueID, snap.AvatarURL, snap.Signature,
+		snap.FollowerCount, snap.FollowingCount, snap.TotalLiked, snap.WorkCount,
+		snap.RecentPlayCount, snap.RecentLikeCount, snap.RecentCommentCount, snap.RecentShareCount,
+		snap.RecentFansDelta, snap.ProfileVisits, snap.FetchedAt,
+	)
+	if err != nil {
+		return err
+	}
+
+	if works != nil {
+		if _, err := tx.Exec(`DELETE FROM account_works WHERE account_id = ?`, snap.AccountID); err != nil {
+			return err
+		}
+		stmt, err := tx.Prepare(`INSERT OR REPLACE INTO account_works (
+			account_id, work_id, title, cover_url, share_url, published_at, duration_sec,
+			status_text, play_count, like_count, comment_count, share_count, collect_count,
+			finish_rate, avg_play_sec, bounce_rate_2s, finish_rate_5s, avg_view_proportion,
+			fan_view_proportion, cover_show, homepage_visits
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, w := range works {
+			if _, err := stmt.Exec(
+				snap.AccountID, w.WorkID, w.Title, w.CoverURL, w.ShareURL, w.PublishedAt, w.DurationSec,
+				w.StatusText, w.PlayCount, w.LikeCount, w.CommentCount, w.ShareCount, w.CollectCount,
+				w.FinishRate, w.AvgPlaySec, w.BounceRate2s, w.FinishRate5s, w.AvgViewProportion,
+				w.FanViewProportion, w.CoverShow, w.HomepageVisits,
+			); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) GetAccountSnapshot(accountID string) (*AccountSnapshot, error) {
+	var snap AccountSnapshot
+	err := s.db.QueryRow(`SELECT account_id, platform, nickname, unique_id, avatar_url, signature,
+		follower_count, following_count, total_liked, work_count,
+		recent_play_count, recent_like_count, recent_comment_count, recent_share_count,
+		recent_fans_delta, profile_visits, fetched_at
+		FROM account_snapshots WHERE account_id = ?`, accountID).Scan(
+		&snap.AccountID, &snap.Platform, &snap.Nickname, &snap.UniqueID, &snap.AvatarURL, &snap.Signature,
+		&snap.FollowerCount, &snap.FollowingCount, &snap.TotalLiked, &snap.WorkCount,
+		&snap.RecentPlayCount, &snap.RecentLikeCount, &snap.RecentCommentCount, &snap.RecentShareCount,
+		&snap.RecentFansDelta, &snap.ProfileVisits, &snap.FetchedAt,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &snap, nil
+}
+
+func (s *Store) ListAccountSnapshots() ([]AccountSnapshot, error) {
+	rows, err := s.db.Query(`SELECT account_id, platform, nickname, unique_id, avatar_url, signature,
+		follower_count, following_count, total_liked, work_count,
+		recent_play_count, recent_like_count, recent_comment_count, recent_share_count,
+		recent_fans_delta, profile_visits, fetched_at
+		FROM account_snapshots ORDER BY fetched_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountSnapshot
+	for rows.Next() {
+		var snap AccountSnapshot
+		if err := rows.Scan(
+			&snap.AccountID, &snap.Platform, &snap.Nickname, &snap.UniqueID, &snap.AvatarURL, &snap.Signature,
+			&snap.FollowerCount, &snap.FollowingCount, &snap.TotalLiked, &snap.WorkCount,
+			&snap.RecentPlayCount, &snap.RecentLikeCount, &snap.RecentCommentCount, &snap.RecentShareCount,
+			&snap.RecentFansDelta, &snap.ProfileVisits, &snap.FetchedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, snap)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListAccountWorks(accountID string) ([]AccountWork, error) {
+	rows, err := s.db.Query(`SELECT account_id, work_id, title, cover_url, share_url, published_at, duration_sec,
+		status_text, play_count, like_count, comment_count, share_count, collect_count,
+		finish_rate, avg_play_sec, bounce_rate_2s, finish_rate_5s, avg_view_proportion,
+		fan_view_proportion, cover_show, homepage_visits
+		FROM account_works WHERE account_id = ? ORDER BY published_at DESC, play_count DESC`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountWork
+	for rows.Next() {
+		var w AccountWork
+		if err := rows.Scan(
+			&w.AccountID, &w.WorkID, &w.Title, &w.CoverURL, &w.ShareURL, &w.PublishedAt, &w.DurationSec,
+			&w.StatusText, &w.PlayCount, &w.LikeCount, &w.CommentCount, &w.ShareCount, &w.CollectCount,
+			&w.FinishRate, &w.AvgPlaySec, &w.BounceRate2s, &w.FinishRate5s, &w.AvgViewProportion,
+			&w.FanViewProportion, &w.CoverShow, &w.HomepageVisits,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// Account AI Reports (cached diagnosis & works retention review)
+
+func (s *Store) SaveAccountAIReport(r AccountAIReport) error {
+	if r.CreatedAt == "" {
+		r.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	_, err := s.db.Exec(`INSERT INTO account_ai_reports (
+		account_id, report_type, model_name, content_json, created_at
+	) VALUES (?, ?, ?, ?, ?)
+	ON CONFLICT(account_id, report_type) DO UPDATE SET
+		model_name = excluded.model_name,
+		content_json = excluded.content_json,
+		created_at = excluded.created_at`,
+		r.AccountID, r.ReportType, r.ModelName, r.ContentJSON, r.CreatedAt)
 	return err
+}
+
+func (s *Store) ListAccountAIReports(accountID string) ([]AccountAIReport, error) {
+	rows, err := s.db.Query(`SELECT account_id, report_type, model_name, content_json, created_at
+		FROM account_ai_reports WHERE account_id = ?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountAIReport
+	for rows.Next() {
+		var r AccountAIReport
+		if err := rows.Scan(&r.AccountID, &r.ReportType, &r.ModelName, &r.ContentJSON, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Hot Trends cache (douyin_hot / douyin_treasure)
+
+func (s *Store) ReplaceHotTrends(source string, items []HotTrendItem) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM hot_trends WHERE source = ?`, source); err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO hot_trends (
+		source, rank_idx, title, hot_value, label, board_name, time_text, cover_url, author_name, like_count, target_url, fetched_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().Format(time.RFC3339)
+	for i, it := range items {
+		rank := it.RankIdx
+		if rank <= 0 {
+			rank = i + 1
+		}
+		fetched := it.FetchedAt
+		if fetched == "" {
+			fetched = now
+		}
+		if _, err := stmt.Exec(source, rank, it.Title, it.HotValue, it.Label, it.BoardName, it.TimeText, it.CoverURL, it.AuthorName, it.LikeCount, it.TargetURL, fetched); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListHotTrends(source string) ([]HotTrendItem, error) {
+	rows, err := s.db.Query(`SELECT source, rank_idx, title, hot_value, label, board_name, time_text, cover_url, author_name, like_count, target_url, fetched_at
+		FROM hot_trends WHERE source = ? ORDER BY rank_idx ASC`, source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HotTrendItem
+	for rows.Next() {
+		var it HotTrendItem
+		if err := rows.Scan(&it.Source, &it.RankIdx, &it.Title, &it.HotValue, &it.Label, &it.BoardName, &it.TimeText, &it.CoverURL, &it.AuthorName, &it.LikeCount, &it.TargetURL, &it.FetchedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // Publish jobs

@@ -1975,6 +1975,422 @@ func (a *App) CheckAccountAuth(accountID string) (store.AccountRecord, error) {
 	return *acc, nil
 }
 
+// Account Analytics (isolated per account; Douyin supported in v1)
+
+type AccountAnalyticsDTO struct {
+	Account   store.AccountRecord    `json:"account"`
+	Snapshot  *store.AccountSnapshot `json:"snapshot"`
+	Works     []store.AccountWork    `json:"works"`
+	Supported bool                   `json:"supported"`
+	Warnings  []string               `json:"warnings"`
+}
+
+func (a *App) ListAnalyticsSnapshots() ([]store.AccountSnapshot, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	return a.store.ListAccountSnapshots()
+}
+
+func (a *App) GetAccountAnalytics(accountID string) (*AccountAnalyticsDTO, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	acc, err := a.store.GetAccount(accountID)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := a.store.GetAccountSnapshot(accountID)
+	if err != nil {
+		return nil, err
+	}
+	works, err := a.store.ListAccountWorks(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if works == nil {
+		works = []store.AccountWork{}
+	}
+	return &AccountAnalyticsDTO{
+		Account:   *acc,
+		Snapshot:  snap,
+		Works:     works,
+		Supported: publisher.SupportsAnalytics(acc.Platform),
+		Warnings:  []string{},
+	}, nil
+}
+
+func (a *App) SyncAccountAnalytics(accountID string) (*AccountAnalyticsDTO, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	acc, err := a.store.GetAccount(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !publisher.SupportsAnalytics(acc.Platform) {
+		return nil, errors.New("该平台暂未适配数据分析，当前第一版已支持抖音")
+	}
+	_ = a.currentPublisher()
+	logf := func(line string) {
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "analytics:log", map[string]string{
+				"accountID": acc.ID,
+				"line":      line,
+			})
+		}
+	}
+	res, err := a.pub.FetchAccountAnalytics(context.Background(), acc.ID, acc.Platform, acc.CookiePath, logf)
+	if err != nil {
+		if errors.Is(err, publisher.ErrAuthExpired) {
+			acc.Status = "expired"
+			acc.LastCheckedAt = time.Now().Format(time.RFC3339)
+			_ = a.store.UpsertAccount(*acc)
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "account:updated", *acc)
+			}
+		}
+		return nil, err
+	}
+
+	snap := store.AccountSnapshot{
+		AccountID:          acc.ID,
+		Platform:           res.Snapshot.Platform,
+		Nickname:           res.Snapshot.Nickname,
+		UniqueID:           res.Snapshot.UniqueID,
+		AvatarURL:          res.Snapshot.AvatarURL,
+		Signature:          res.Snapshot.Signature,
+		FollowerCount:      res.Snapshot.FollowerCount,
+		FollowingCount:     res.Snapshot.FollowingCount,
+		TotalLiked:         res.Snapshot.TotalLiked,
+		WorkCount:          res.Snapshot.WorkCount,
+		RecentPlayCount:    res.Snapshot.RecentPlayCount,
+		RecentLikeCount:    res.Snapshot.RecentLikeCount,
+		RecentCommentCount: res.Snapshot.RecentCommentCount,
+		RecentShareCount:   res.Snapshot.RecentShareCount,
+		RecentFansDelta:    res.Snapshot.RecentFansDelta,
+		ProfileVisits:      res.Snapshot.ProfileVisits,
+		FetchedAt:          res.Snapshot.FetchedAt,
+	}
+	works := make([]store.AccountWork, 0, len(res.Works))
+	for _, w := range res.Works {
+		works = append(works, store.AccountWork{
+			AccountID:         acc.ID,
+			WorkID:            w.WorkID,
+			Title:             w.Title,
+			CoverURL:          w.CoverURL,
+			ShareURL:          w.ShareURL,
+			PublishedAt:       w.PublishedAt,
+			DurationSec:       w.DurationSec,
+			StatusText:        w.StatusText,
+			PlayCount:         w.PlayCount,
+			LikeCount:         w.LikeCount,
+			CommentCount:      w.CommentCount,
+			ShareCount:        w.ShareCount,
+			CollectCount:      w.CollectCount,
+			FinishRate:        w.FinishRate,
+			FinishRate5s:      w.FinishRate5s,
+			BounceRate2s:      w.BounceRate2s,
+			AvgPlaySec:        w.AvgPlaySec,
+			AvgViewProportion: w.AvgViewProportion,
+			FanViewProportion: w.FanViewProportion,
+			CoverShow:         w.CoverShow,
+			HomepageVisits:    w.HomepageVisits,
+		})
+	}
+	if err := a.store.SaveAccountAnalytics(snap, works); err != nil {
+		return nil, err
+	}
+	if len(res.HotItems) > 0 {
+		ht := make([]store.HotTrendItem, 0, len(res.HotItems))
+		for _, it := range res.HotItems {
+			ht = append(ht, store.HotTrendItem{
+				Source:     it.Source,
+				RankIdx:    it.RankIdx,
+				Title:      it.Title,
+				HotValue:   it.HotValue,
+				Label:      it.Label,
+				BoardName:  it.BoardName,
+				TimeText:   it.TimeText,
+				CoverURL:   it.CoverURL,
+				AuthorName: it.AuthorName,
+				LikeCount:  it.LikeCount,
+				TargetURL:  it.TargetURL,
+				FetchedAt:  it.FetchedAt,
+			})
+		}
+		_ = a.store.ReplaceHotTrends("douyin_treasure", ht)
+	}
+	acc.Status = "online"
+	acc.LastCheckedAt = snap.FetchedAt
+	_ = a.store.UpsertAccount(*acc)
+	dto := &AccountAnalyticsDTO{
+		Account:   *acc,
+		Snapshot:  &snap,
+		Works:     works,
+		Supported: true,
+		Warnings:  res.Warnings,
+	}
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "account:updated", *acc)
+		wailsRuntime.EventsEmit(a.ctx, "analytics:updated", dto)
+	}
+	return dto, nil
+}
+
+// Hot Trends (Douyin Hot Search Billboard + Creator Center Hot Treasure)
+
+func (a *App) ListHotTrends(source string) ([]store.HotTrendItem, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	if strings.TrimSpace(source) == "" {
+		source = "douyin_hot"
+	}
+	items, err := a.store.ListHotTrends(source)
+	if items == nil {
+		items = []store.HotTrendItem{}
+	}
+	return items, err
+}
+
+func (a *App) findDouyinAccount(accountID string) *store.AccountRecord {
+	if a.store == nil {
+		return nil
+	}
+	if strings.TrimSpace(accountID) != "" {
+		if acc, err := a.store.GetAccount(accountID); err == nil && acc != nil && acc.Platform == "douyin" {
+			return acc
+		}
+	}
+	accs, _ := a.store.ListAccounts()
+	for i := range accs {
+		if accs[i].Platform == "douyin" {
+			return &accs[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) GetDouhotStatus(accountID string) publisher.DouhotStatus {
+	acc := a.findDouyinAccount(accountID)
+	if acc == nil || a.store == nil {
+		return publisher.DouhotStatus{}
+	}
+	raw, err := a.store.GetKV("douhot_status:" + acc.ID)
+	if err != nil || raw == "" {
+		return publisher.DouhotStatus{}
+	}
+	var st publisher.DouhotStatus
+	if json.Unmarshal([]byte(raw), &st) != nil {
+		return publisher.DouhotStatus{}
+	}
+	return st
+}
+
+func (a *App) saveDouhotStatus(accountID string, st publisher.DouhotStatus) {
+	if a.store == nil || strings.TrimSpace(accountID) == "" {
+		return
+	}
+	if b, err := json.Marshal(st); err == nil {
+		_ = a.store.SetKV("douhot_status:"+accountID, string(b))
+	}
+}
+
+func (a *App) LoginDouhot(accountID string) (publisher.DouhotStatus, error) {
+	acc := a.findDouyinAccount(accountID)
+	if acc == nil {
+		return publisher.DouhotStatus{}, errors.New("请先在发布中心绑定并登录一个抖音账号")
+	}
+	_ = a.currentPublisher()
+	st, err := a.pub.LoginDouhot(context.Background(), acc.ID, acc.CookiePath, func(line string) {
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "analytics:log", map[string]string{
+				"accountID": acc.ID,
+				"line":      line,
+			})
+		}
+	})
+	if err == nil {
+		a.saveDouhotStatus(acc.ID, st)
+	}
+	return st, err
+}
+
+func (a *App) RefreshHotTrends(source string, accountID string, keyword string) ([]store.HotTrendItem, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	var (
+		raw []publisher.HotTrendData
+		err error
+	)
+	switch source {
+	case "douyin_treasure":
+		acc := a.findDouyinAccount(accountID)
+		if acc == nil {
+			return nil, errors.New("请先在发布中心绑定并登录一个抖音账号，再使用抖音热点宝搜索")
+		}
+		_ = a.currentPublisher()
+		var st publisher.DouhotStatus
+		raw, st, err = a.pub.SearchDouhotHotspot(context.Background(), acc.ID, acc.CookiePath, keyword, func(line string) {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "analytics:log", map[string]string{
+					"accountID": acc.ID,
+					"line":      line,
+				})
+			}
+		})
+		if st.UpdatedAt != "" {
+			a.saveDouhotStatus(acc.ID, st)
+		}
+	default:
+		source = "douyin_hot"
+		raw, err = publisher.FetchDouyinHotBillboard(context.Background())
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]store.HotTrendItem, 0, len(raw))
+	for _, it := range raw {
+		out = append(out, store.HotTrendItem{
+			Source:     source,
+			RankIdx:    it.RankIdx,
+			Title:      it.Title,
+			HotValue:   it.HotValue,
+			Label:      it.Label,
+			BoardName:  it.BoardName,
+			TimeText:   it.TimeText,
+			CoverURL:   it.CoverURL,
+			AuthorName: it.AuthorName,
+			LikeCount:  it.LikeCount,
+			TargetURL:  it.TargetURL,
+			FetchedAt:  it.FetchedAt,
+		})
+	}
+	if err := a.store.ReplaceHotTrends(source, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AI Account Diagnosis & Retention Works Review
+
+func (a *App) GetAccountAIReports(accountID string) ([]store.AccountAIReport, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	list, err := a.store.ListAccountAIReports(accountID)
+	if list == nil {
+		list = []store.AccountAIReport{}
+	}
+	return list, err
+}
+
+func (a *App) RunAccountAIAnalysis(accountID string, reportType string) (*store.AccountAIReport, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	if reportType != "works" {
+		reportType = "account"
+	}
+	acc, err := a.store.GetAccount(accountID)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := a.store.GetAccountSnapshot(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if snap == nil {
+		return nil, errors.New("请先点击「同步当前账号数据」后再运行 AI 分析")
+	}
+	works, err := a.store.ListAccountWorks(accountID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := a.store.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	client := a.resolveLLMClient("", cfg)
+	if client == nil {
+		return nil, errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
+	}
+	modelName := cfg.LLMModel
+	if def, dErr := a.store.GetDefaultLLMModel(); dErr == nil && def != nil && strings.TrimSpace(def.Name) != "" {
+		modelName = def.Name
+	}
+
+	buildSummary := func(subset []store.AccountWork) string {
+		var b strings.Builder
+		limit := len(subset)
+		if limit > 12 {
+			limit = 12
+		}
+		for i := 0; i < limit; i++ {
+			w := subset[i]
+			fmt.Fprintf(&b, "%d. [%s][%s] 时长%.1fs | %s | 播放=%d 点赞=%d 评论=%d 分享=%d 收藏=%d | 完播=%.1f%% 5秒完播=%.1f%% 2秒跳出=%.1f%% 均播=%.1fs 播放占比=%.1f%% 粉丝占比=%.1f%% 曝光=%d 主页访问=%d\n",
+				i+1, w.PublishedAt, w.StatusText, w.DurationSec, w.Title,
+				w.PlayCount, w.LikeCount, w.CommentCount, w.ShareCount, w.CollectCount,
+				w.FinishRate, w.FinishRate5s, w.BounceRate2s, w.AvgPlaySec, w.AvgViewProportion, w.FanViewProportion, w.CoverShow, w.HomepageVisits)
+		}
+		if b.Len() == 0 {
+			return "暂无作品数据"
+		}
+		return b.String()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	var contentJSON string
+	if reportType == "works" {
+		var withRetention []store.AccountWork
+		for _, w := range works {
+			if w.FinishRate > 0 || w.BounceRate2s > 0 || w.AvgPlaySec > 0 || w.FinishRate5s > 0 {
+				withRetention = append(withRetention, w)
+			}
+		}
+		target := withRetention
+		if len(target) == 0 {
+			target = works
+		}
+		contentJSON, err = client.AnalyzeWorks(ctx, acc.Platform, buildSummary(target))
+	} else {
+		contentJSON, err = client.AnalyzeAccount(ctx, llm.AnalyticsInput{
+			Platform:        acc.Platform,
+			Nickname:        snap.Nickname,
+			Signature:       snap.Signature,
+			FollowerCount:   snap.FollowerCount,
+			FollowingCount:  snap.FollowingCount,
+			TotalLiked:      snap.TotalLiked,
+			WorkCount:       snap.WorkCount,
+			RecentPlayCount: snap.RecentPlayCount,
+			RecentLikeCount: snap.RecentLikeCount,
+			RecentComments:  snap.RecentCommentCount,
+			RecentShares:    snap.RecentShareCount,
+			RecentFansDelta: snap.RecentFansDelta,
+			ProfileVisits:   snap.ProfileVisits,
+			WorksSummary:    buildSummary(works),
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	rep := store.AccountAIReport{
+		AccountID:   acc.ID,
+		ReportType:  reportType,
+		ModelName:   modelName,
+		ContentJSON: contentJSON,
+		CreatedAt:   time.Now().Format(time.RFC3339),
+	}
+	if err := a.store.SaveAccountAIReport(rep); err != nil {
+		return nil, err
+	}
+	return &rep, nil
+}
+
 func (a *App) DeleteAccount(accountID string) error {
 	if acc, err := a.store.GetAccount(accountID); err == nil {
 		if acc.CookiePath != "" {

@@ -46,6 +46,8 @@ interface StudioProps {
   onConsumeInjectedAudio?: () => void
   injectedTemplateID?: string
   onConsumeInjectedTemplate?: () => void
+  injectedTopic?: string
+  onConsumeInjectedTopic?: () => void
   onGoTemplates: () => void
   onGoSettings: () => void
   onVideoCreated: (videoID: string) => void
@@ -69,6 +71,8 @@ export function Studio({
   onConsumeInjectedAudio,
   injectedTemplateID,
   onConsumeInjectedTemplate,
+  injectedTopic,
+  onConsumeInjectedTopic,
   onGoTemplates,
   onGoSettings,
   onVideoCreated,
@@ -179,6 +183,16 @@ export function Studio({
       onConsumeInjectedTemplate?.()
     }
   }, [injectedTemplateID, onConsumeInjectedTemplate])
+
+  // Receive topic selected from Analytics AI ideas or Hot Trends board
+  useEffect(() => {
+    if (injectedTopic) {
+      setTemplateMode((prev) => (prev === 'post_studio' || prev === 'template_run' ? 'stock_mix' : prev))
+      setTopic(injectedTopic)
+      setInfoBanner(`已填入选题：「${injectedTopic.slice(0, 28)}」，可直接点击「AI 生成分镜文案」`)
+      onConsumeInjectedTopic?.()
+    }
+  }, [injectedTopic, onConsumeInjectedTopic])
 
   // Receive free Edge-TTS MP3 exported from Voice Studio into "丢音频自动融合" mode
   useEffect(() => {

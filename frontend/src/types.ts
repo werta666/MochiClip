@@ -1,4 +1,4 @@
-export type NavKey = 'studio' | 'aigen' | 'templates' | 'voice' | 'library' | 'publish' | 'settings'
+export type NavKey = 'studio' | 'aigen' | 'templates' | 'voice' | 'library' | 'analytics' | 'publish' | 'settings'
 export type SafeZone = 'none' | 'douyin' | 'xiaohongshu'
 export type StudioTemplateMode = 'template_run' | 'stock_mix' | 'web_anim' | 'static_audio' | 'post_studio'
 
@@ -389,6 +389,113 @@ export interface AccountRecord {
   status: 'online' | 'expired' | 'pending' | 'unknown'
   lastCheckedAt: string
   createdAt: string
+}
+
+export interface AccountSnapshot {
+  accountID: string
+  platform: string
+  nickname: string
+  uniqueID: string
+  avatarURL: string
+  signature: string
+  followerCount: number
+  followingCount: number
+  totalLiked: number
+  workCount: number
+  recentPlayCount: number
+  recentLikeCount: number
+  recentCommentCount: number
+  recentShareCount: number
+  recentFansDelta: number
+  profileVisits: number
+  fetchedAt: string
+}
+
+export interface AccountWork {
+  accountID: string
+  workID: string
+  title: string
+  coverURL: string
+  shareURL: string
+  publishedAt: string
+  durationSec: number
+  statusText: string
+  playCount: number
+  likeCount: number
+  commentCount: number
+  shareCount: number
+  collectCount: number
+  finishRate: number
+  finishRate5s: number
+  bounceRate2s: number
+  avgPlaySec: number
+  avgViewProportion: number
+  fanViewProportion: number
+  coverShow: number
+  homepageVisits: number
+}
+
+export interface AccountAIReport {
+  accountID: string
+  reportType: 'account' | 'works'
+  modelName: string
+  contentJSON: string
+  createdAt: string
+}
+
+export interface AccountDiagnosisReport {
+  score: number
+  stage: string
+  positioning: string
+  strengths: string[]
+  weaknesses: string[]
+  action_plan_7d: string[]
+  topic_ideas: { title: string; hook: string; angle: string }[]
+  posting_rhythm: string
+}
+
+export interface WorksReviewReport {
+  overall_summary: string
+  hook_diagnosis: string
+  retention_diagnosis: string
+  work_items: {
+    title: string
+    verdict: string
+    pros: string
+    issue: string
+    rewrite_hook: string
+    next_step: string
+  }[]
+  reusable_template: string
+}
+
+export interface HotTrendItem {
+  source: 'douyin_hot' | 'douyin_treasure'
+  rankIdx: number
+  title: string
+  hotValue: number
+  label: string
+  boardName: string
+  timeText: string
+  coverURL: string
+  authorName: string
+  likeCount: number
+  targetURL: string
+  fetchedAt: string
+}
+
+export interface DouhotStatus {
+  loggedIn: boolean
+  nickname: string
+  updatedAt: string
+}
+
+export interface AccountAnalyticsDTO {
+  account: AccountRecord
+  snapshot: AccountSnapshot | null
+  works: AccountWork[]
+  supported: boolean
+  warnings: string[]
 }
 
 export interface PublishJobDTO {

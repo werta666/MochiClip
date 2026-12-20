@@ -29,19 +29,21 @@ type NativeRodPublisher struct {
 	Headless    bool
 	ProxyURL    string
 
-	mu               sync.Mutex
-	profileLocks     map[string]*sync.Mutex
-	checkURLOverride map[string]string
+	mu                 sync.Mutex
+	profileLocks       map[string]*sync.Mutex
+	checkURLOverride   map[string]string
+	analyticsOverrides map[string][3]string
 }
 
 func NewNativeRodPublisher(dataDir, browserPath string, headless bool, proxyURL string) *NativeRodPublisher {
 	return &NativeRodPublisher{
-		DataDir:          dataDir,
-		BrowserPath:      strings.TrimSpace(browserPath),
-		Headless:         headless,
-		ProxyURL:         strings.TrimSpace(proxyURL),
-		profileLocks:     make(map[string]*sync.Mutex),
-		checkURLOverride: make(map[string]string),
+		DataDir:            dataDir,
+		BrowserPath:        strings.TrimSpace(browserPath),
+		Headless:           headless,
+		ProxyURL:           strings.TrimSpace(proxyURL),
+		profileLocks:       make(map[string]*sync.Mutex),
+		checkURLOverride:   make(map[string]string),
+		analyticsOverrides: make(map[string][3]string),
 	}
 }
 

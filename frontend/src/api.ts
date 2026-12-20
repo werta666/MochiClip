@@ -1,15 +1,20 @@
 import type {
   AIGenMessageDTO,
   AIGenTaskRequest,
+  AccountAIReport,
+  AccountAnalyticsDTO,
   AccountRecord,
+  AccountSnapshot,
   AnimPreset,
   AnimSkill,
   AppSettings,
   AssemblePreview,
   CopySkill,
+  DouhotStatus,
   ExportVoiceResult,
   ExportedAudioDTO,
   GenerateRequest,
+  HotTrendItem,
   LLMModel,
   MediaEnv,
   MediaModel,
@@ -163,6 +168,15 @@ interface WailsApp {
   AddAccountAndLogin: (platform: string, name: string) => Promise<AccountRecord>
   CheckAccountAuth: (accountID: string) => Promise<AccountRecord>
   DeleteAccount: (accountID: string) => Promise<void>
+  ListAnalyticsSnapshots: () => Promise<AccountSnapshot[]>
+  GetAccountAnalytics: (accountID: string) => Promise<AccountAnalyticsDTO>
+  SyncAccountAnalytics: (accountID: string) => Promise<AccountAnalyticsDTO>
+  ListHotTrends: (source: string) => Promise<HotTrendItem[]>
+  RefreshHotTrends: (source: string, accountID: string, keyword: string) => Promise<HotTrendItem[]>
+  GetDouhotStatus: (accountID: string) => Promise<DouhotStatus>
+  LoginDouhot: (accountID: string) => Promise<DouhotStatus>
+  GetAccountAIReports: (accountID: string) => Promise<AccountAIReport[]>
+  RunAccountAIAnalysis: (accountID: string, reportType: 'account' | 'works') => Promise<AccountAIReport>
   ListPublishJobs: () => Promise<PublishJobDTO[]>
   CreatePublishJob: (req: {
     videoID: string

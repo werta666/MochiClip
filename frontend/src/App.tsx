@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Bot, Film, LayoutTemplate, Mic, Send, Settings as SettingsIcon, Sparkles } from 'lucide-react'
+import { BarChart3, Bot, Film, LayoutTemplate, Mic, Send, Settings as SettingsIcon, Sparkles } from 'lucide-react'
 import { app } from './api'
 import { TitleBar } from './components/TitleBar'
 import { AIGenChat } from './pages/AIGenChat'
+import { Analytics } from './pages/Analytics'
 import { Library } from './pages/Library'
 import { Publish } from './pages/Publish'
 import { Settings } from './pages/Settings'
@@ -70,6 +71,7 @@ const NAV_GROUPS: { title: string; items: { key: NavKey; label: string; icon: ty
     title: '资产与分发',
     items: [
       { key: 'library', label: '成片库', icon: Film },
+      { key: 'analytics', label: '数据分析', icon: BarChart3 },
       { key: 'publish', label: '发布中心', icon: Send },
     ],
   },
@@ -85,6 +87,7 @@ const SECTION_LABELS: Record<NavKey, string> = {
   templates: '模板库',
   voice: '配音工坊',
   library: '成片库',
+  analytics: '数据分析',
   publish: '发布中心',
   settings: '偏好设置',
 }
@@ -98,6 +101,7 @@ export default function App() {
   const [publishTick, setPublishTick] = useState(0)
   const [pendingAudioPath, setPendingAudioPath] = useState('')
   const [pendingTemplateID, setPendingTemplateID] = useState('')
+  const [pendingTopic, setPendingTopic] = useState('')
 
   async function refreshEnv() {
     const env = await app()?.GetMediaEnv().catch(() => null)
@@ -203,6 +207,8 @@ export default function App() {
               onConsumeInjectedAudio={() => setPendingAudioPath('')}
               injectedTemplateID={pendingTemplateID}
               onConsumeInjectedTemplate={() => setPendingTemplateID('')}
+              injectedTopic={pendingTopic}
+              onConsumeInjectedTopic={() => setPendingTopic('')}
               onGoTemplates={() => setNav('templates')}
               onGoSettings={() => setNav('settings')}
               onVideoCreated={() => setLibraryTick((n) => n + 1)}
@@ -232,6 +238,15 @@ export default function App() {
               onJobCreated={() => {
                 setPublishTick((n) => n + 1)
                 setNav('publish')
+              }}
+            />
+          )}
+          {nav === 'analytics' && (
+            <Analytics
+              onGoPublish={() => setNav('publish')}
+              onUseTopic={(topic) => {
+                setPendingTopic(topic)
+                setNav('studio')
               }}
             />
           )}

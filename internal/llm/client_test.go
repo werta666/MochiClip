@@ -73,3 +73,32 @@ func TestEnhanceMediaPromptInjectsRuleAndPreservesMentions(t *testing.T) {
 		t.Fatalf("output dropped @图片1 mention: %q", out)
 	}
 }
+
+func TestAnalyzeAccountAndWorks(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body.Messages[0].Content, "留存算法") {
+			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"```json\\n{\\\"overall_summary\\\":\\\"留存稳健\\\",\\\"hook_diagnosis\\\":\\\"前2秒偏弱\\\",\\\"retention_diagnosis\\\":\\\"完播待提升\\\",\\\"work_items\\\":[{\\\"title\\\":\\\"测试A\\\",\\\"verdict\\\":\\\"钩子偏弱\\\",\\\"pros\\\":\\\"画面清晰\\\",\\\"issue\\\":\\\"开场慢\\\",\\\"rewrite_hook\\\":\\\"别再浪费钱了\\\",\\\"next_step\\\":\\\"重剪开头\\\"}],\\\"reusable_template\\\":\\\"痛点+步骤+CTA\\\"}\\n```\"}}]}"))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"score\":76,\"stage\":\"冷启动破圈期\",\"positioning\":\"定位清晰\",\"strengths\":[\"坚持日更\"],\"weaknesses\":[\"粉丝互动低\"],\"action_plan_7d\":[\"测试3个钩子\"],\"topic_ideas\":[{\"title\":\"选题1\",\"hook\":\"钩子1\",\"angle\":\"角度1\"}],\"posting_rhythm\":\"每周3条\"}"}}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(Config{BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	accJSON, err := c.AnalyzeAccount(context.Background(), AnalyticsInput{Platform: "douyin", Nickname: "PandaCC", FollowerCount: 45})
+	if err != nil || !strings.Contains(accJSON, `"score":76`) {
+		t.Fatalf("AnalyzeAccount failed: %v %s", err, accJSON)
+	}
+	wkJSON, err := c.AnalyzeWorks(context.Background(), "douyin", "1. 作品A 完播14.8% 2秒跳出44.7%")
+	if err != nil || !strings.Contains(wkJSON, "痛点+步骤+CTA") {
+		t.Fatalf("AnalyzeWorks failed: %v %s", err, wkJSON)
+	}
+}

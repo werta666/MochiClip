@@ -142,4 +142,63 @@ func TestStoreRoundtrip(t *testing.T) {
 	if err := s.DeleteCopySkill("copy-test-1"); err != nil {
 		t.Fatalf("DeleteCopySkill: %v", err)
 	}
+
+	// Account analytics cache (isolated per account + cascade delete)
+	if err := s.UpsertAccount(AccountRecord{ID: "acc-dy-1", Platform: "douyin", Name: "抖音A", Status: "online"}); err != nil {
+		t.Fatalf("UpsertAccount dy-1: %v", err)
+	}
+	if err := s.UpsertAccount(AccountRecord{ID: "acc-dy-2", Platform: "douyin", Name: "抖音B", Status: "online"}); err != nil {
+		t.Fatalf("UpsertAccount dy-2: %v", err)
+	}
+	err = s.SaveAccountAnalytics(
+		AccountSnapshot{AccountID: "acc-dy-1", Platform: "douyin", Nickname: "小明科技", FollowerCount: 12345, RecentPlayCount: 88800},
+		[]AccountWork{{
+			AccountID: "acc-dy-1", WorkID: "aw-1", Title: "第一条测试视频",
+			PlayCount: 55000, LikeCount: 1200, FinishRate: 34.5, BounceRate2s: 42.1,
+			FinishRate5s: 61.3, AvgViewProportion: 48.2, FanViewProportion: 21.5, CoverShow: 300, HomepageVisits: 12,
+		}},
+	)
+	if err != nil {
+		t.Fatalf("SaveAccountAnalytics dy-1: %v", err)
+	}
+	snap1, err := s.GetAccountSnapshot("acc-dy-1")
+	if err != nil || snap1 == nil || snap1.Nickname != "小明科技" || snap1.FollowerCount != 12345 {
+		t.Fatalf("GetAccountSnapshot dy-1 mismatch: %+v err=%v", snap1, err)
+	}
+	snap2, err := s.GetAccountSnapshot("acc-dy-2")
+	if err != nil || snap2 != nil {
+		t.Fatalf("expected nil snapshot for dy-2, got %+v err=%v", snap2, err)
+	}
+	works1, err := s.ListAccountWorks("acc-dy-1")
+	if err != nil || len(works1) != 1 || works1[0].PlayCount != 55000 || works1[0].BounceRate2s != 42.1 || works1[0].FanViewProportion != 21.5 {
+		t.Fatalf("ListAccountWorks dy-1 mismatch: %+v err=%v", works1, err)
+	}
+	if err := s.SaveAccountAIReport(AccountAIReport{AccountID: "acc-dy-1", ReportType: "account", ModelName: "mock", ContentJSON: `{"score":82}`}); err != nil {
+		t.Fatalf("SaveAccountAIReport: %v", err)
+	}
+	reps, err := s.ListAccountAIReports("acc-dy-1")
+	if err != nil || len(reps) != 1 || reps[0].ModelName != "mock" {
+		t.Fatalf("ListAccountAIReports mismatch: %+v err=%v", reps, err)
+	}
+	if err := s.ReplaceHotTrends("douyin_hot", []HotTrendItem{{RankIdx: 1, Title: "热点测试", HotValue: 123456, Label: "爆"}}); err != nil {
+		t.Fatalf("ReplaceHotTrends: %v", err)
+	}
+	hots, err := s.ListHotTrends("douyin_hot")
+	if err != nil || len(hots) != 1 || hots[0].Title != "热点测试" {
+		t.Fatalf("ListHotTrends mismatch: %+v err=%v", hots, err)
+	}
+	snapsAll, err := s.ListAccountSnapshots()
+	if err != nil || len(snapsAll) != 1 {
+		t.Fatalf("ListAccountSnapshots expected 1, got %d err=%v", len(snapsAll), err)
+	}
+	if err := s.DeleteAccount("acc-dy-1"); err != nil {
+		t.Fatalf("DeleteAccount dy-1: %v", err)
+	}
+	if after, err := s.GetAccountSnapshot("acc-dy-1"); err != nil || after != nil {
+		t.Fatalf("expected snapshot deleted with account, got %+v err=%v", after, err)
+	}
+	if afterW, err := s.ListAccountWorks("acc-dy-1"); err != nil || len(afterW) != 0 {
+		t.Fatalf("expected works deleted with account, got %+v err=%v", afterW, err)
+	}
+	_ = s.DeleteAccount("acc-dy-2")
 }
