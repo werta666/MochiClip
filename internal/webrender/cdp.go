@@ -36,15 +36,15 @@ type AnimationVideoRequest struct {
 	ThumbPath    string
 }
 
-// FindBrowser locates installed Chrome or Edge on Windows/macOS/Linux.
-func FindBrowser() string {
-	var candidates []string
+// BrowserCandidates returns all existing Chrome/Edge executables in priority order.
+func BrowserCandidates() []string {
+	var raw []string
 	switch runtime.GOOS {
 	case "windows":
 		pf := os.Getenv("ProgramFiles")
 		pf86 := os.Getenv("ProgramFiles(x86)")
 		local := os.Getenv("LOCALAPPDATA")
-		candidates = []string{
+		raw = []string{
 			filepath.Join(pf, "Google", "Chrome", "Application", "chrome.exe"),
 			filepath.Join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
 			filepath.Join(local, "Google", "Chrome", "Application", "chrome.exe"),
@@ -52,23 +52,41 @@ func FindBrowser() string {
 			filepath.Join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
 		}
 	case "darwin":
-		candidates = []string{
+		raw = []string{
 			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 		}
 	default:
-		candidates = []string{"google-chrome", "chromium", "chromium-browser", "microsoft-edge"}
+		raw = []string{"google-chrome", "chromium", "chromium-browser", "microsoft-edge"}
 	}
-	for _, c := range candidates {
+	seen := make(map[string]bool)
+	var out []string
+	for _, c := range raw {
 		if c == "" {
 			continue
 		}
+		found := ""
 		if info, err := os.Stat(c); err == nil && !info.IsDir() {
-			return c
+			found = c
+		} else if p, err := exec.LookPath(c); err == nil {
+			found = p
 		}
-		if p, err := exec.LookPath(c); err == nil {
-			return p
+		if found != "" {
+			key := strings.ToLower(filepath.Clean(found))
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, found)
+			}
 		}
+	}
+	return out
+}
+
+// FindBrowser locates installed Chrome or Edge on Windows/macOS/Linux.
+func FindBrowser() string {
+	cands := BrowserCandidates()
+	if len(cands) > 0 {
+		return cands[0]
 	}
 	return ""
 }

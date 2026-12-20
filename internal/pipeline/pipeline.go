@@ -28,6 +28,7 @@ type GenerateRequest struct {
 	TemplateMode     string          `json:"templateMode"` // stock_mix | web_anim | static_audio
 	Topic            string          `json:"topic"`
 	Style            string          `json:"style"`
+	CopySkillID      string          `json:"copySkillID"`
 	Language         string          `json:"language"`
 	TargetDuration   int             `json:"targetDuration"`
 	Script           string          `json:"script"`
@@ -130,11 +131,19 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 		if client == nil {
 			return nil, errors.New("AI 文案生成失败: 未配置可用的 LLM 对话模型")
 		}
+		copyRule := ""
+		if strings.TrimSpace(req.CopySkillID) != "" {
+			if sk, sErr := st.GetCopySkill(req.CopySkillID); sErr == nil && sk != nil {
+				copyRule = sk.SystemRule
+			}
+		}
 		plan, err := client.GeneratePlan(ctx, llm.GenerateRequest{
 			Topic:             req.Topic,
 			Style:             req.Style,
 			Language:          req.Language,
 			TargetDurationSec: req.TargetDuration,
+			CopySkillID:       req.CopySkillID,
+			CopySkillRule:     copyRule,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("AI 文案生成失败: %w", err)

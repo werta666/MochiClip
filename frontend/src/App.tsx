@@ -150,10 +150,10 @@ export default function App() {
                       key={item.key}
                       type="button"
                       onClick={() => setNav(item.key)}
-                      className={`relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-all ${
+                      className={`relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
                         active
-                          ? 'bg-[var(--bg-active)] text-[var(--ink-primary)] shadow-xs'
-                          : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]'
+                          ? 'bg-[var(--bg-active)] text-[var(--ink-primary)] border border-[var(--border-hairline)]'
+                          : 'border border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]'
                       }`}
                     >
                       {active && (

@@ -9,9 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -198,24 +196,21 @@ func (a *App) OpenPathInExplorer(path string) {
 	if p == "" {
 		p = a.dataDir
 	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
 	info, err := os.Stat(p)
 	if err != nil {
 		p = a.dataDir
-	} else if !info.IsDir() {
-		if runtime.GOOS == "windows" {
-			_ = exec.Command("explorer", "/select,"+p).Start()
-			return
+		if abs, aErr := filepath.Abs(p); aErr == nil {
+			p = filepath.Clean(abs)
 		}
-		p = filepath.Dir(p)
+		_ = os.MkdirAll(p, 0o755)
+		_ = openPathOS(p, true)
+		return
 	}
-	switch runtime.GOOS {
-	case "windows":
-		_ = exec.Command("explorer", p).Start()
-	case "darwin":
-		_ = exec.Command("open", p).Start()
-	default:
-		_ = exec.Command("xdg-open", p).Start()
-	}
+	_ = openPathOS(p, info.IsDir())
 }
 
 func (a *App) OpenOutputsDir() {
@@ -484,6 +479,11 @@ func (a *App) GenerateScript(req llm.GenerateRequest) (*llm.ScriptPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(req.CopySkillRule) == "" && strings.TrimSpace(req.CopySkillID) != "" {
+		if sk, sErr := a.store.GetCopySkill(req.CopySkillID); sErr == nil && sk != nil {
+			req.CopySkillRule = sk.SystemRule
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	c := a.resolveLLMClient("", cfg)
@@ -491,6 +491,39 @@ func (a *App) GenerateScript(req llm.GenerateRequest) (*llm.ScriptPlan, error) {
 		return nil, errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
 	}
 	return c.GeneratePlan(ctx, req)
+}
+
+// Copy Skills (editable script / copywriting / prompt skills)
+
+func (a *App) ListCopySkills() ([]store.CopySkill, error) {
+	if a.store == nil {
+		return nil, errors.New("store not ready")
+	}
+	return a.store.ListCopySkills()
+}
+
+func (a *App) SaveCopySkill(sk store.CopySkill) (store.CopySkill, error) {
+	if a.store == nil {
+		return sk, errors.New("store not ready")
+	}
+	if strings.TrimSpace(sk.ID) == "" {
+		sk.ID = "copy-" + uuid.NewString()[:8]
+	}
+	if err := a.store.UpsertCopySkill(sk); err != nil {
+		return sk, err
+	}
+	saved, err := a.store.GetCopySkill(sk.ID)
+	if err != nil {
+		return sk, nil
+	}
+	return *saved, nil
+}
+
+func (a *App) DeleteCopySkill(id string) error {
+	if a.store == nil {
+		return errors.New("store not ready")
+	}
+	return a.store.DeleteCopySkill(id)
 }
 
 func (a *App) ListVoices() []tts.VoiceOption {
@@ -818,7 +851,7 @@ func (a *App) DeleteTemplate(id string) error {
 
 // Batch Template Generation Mode ("按模板生成")
 
-func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, externalAudioPath string) (string, error) {
+func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, externalAudioPath string, copySkillID string, safeZoneOverride string) (string, error) {
 	if a.store == nil {
 		return "", errors.New("数据库未就绪")
 	}
@@ -879,11 +912,16 @@ func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, ext
 			if strings.TrimSpace(externalAudioPath) != "" && total == 1 {
 				audioMode = "file"
 			}
+			safeZone := tpl.Config.SubtitleSafeZone
+			if strings.TrimSpace(safeZoneOverride) != "" {
+				safeZone = strings.TrimSpace(safeZoneOverride)
+			}
 			req := pipeline.GenerateRequest{
 				TaskID:            batchID,
 				TemplateMode:      tpl.Config.TemplateMode,
 				Topic:             topic,
 				Style:             tpl.Config.ScriptStyle,
+				CopySkillID:       strings.TrimSpace(copySkillID),
 				Language:          "zh-CN",
 				TargetDuration:    tpl.Config.TargetDuration,
 				AudioMode:         audioMode,
@@ -906,7 +944,7 @@ func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, ext
 				SubtitleFont:      cfg.DefaultFont,
 				SubtitleSize:      tpl.Config.SubtitleSize,
 				SubtitleColor:     tpl.Config.SubtitleColor,
-				SubtitleSafeZone:  tpl.Config.SubtitleSafeZone,
+				SubtitleSafeZone:  safeZone,
 			}
 			rec, runErr := pipeline.Run(runCtx, a.store, cfg, req, func(evt pipeline.ProgressEvent) {
 				overall := ((float64(idx) + evt.Percent/100.0) / float64(total)) * 100.0
@@ -967,6 +1005,11 @@ func (a *App) GeneratePostContent(req postskill.GeneratePostRequest) (*postskill
 	c := a.resolveLLMClient("", cfg)
 	if c == nil {
 		return nil, errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
+	}
+	if strings.TrimSpace(req.CustomSystemRule) == "" && strings.TrimSpace(req.SkillID) != "" {
+		if sk, sErr := a.store.GetCopySkill(req.SkillID); sErr == nil && sk != nil {
+			req.CustomSystemRule = sk.SystemRule
+		}
 	}
 	return postskill.GeneratePost(ctx, c, req)
 }
@@ -1113,6 +1156,7 @@ type AIGenTaskRequest struct {
 	Mode          string          `json:"mode"` // image | video
 	ModelID       string          `json:"modelID"`
 	Prompt        string          `json:"prompt"`
+	CopySkillID   string          `json:"copySkillID"`
 	Size          string          `json:"size"`
 	DurationSec   int             `json:"durationSec"`
 	FirstLastMode bool            `json:"firstLastMode"`
@@ -1510,6 +1554,19 @@ func (a *App) StartAIGenTask(req AIGenTaskRequest) (AIGenMessageDTO, error) {
 
 		cfg, _ := a.store.GetSettings()
 		execAgent := a.mediaExecutor(cfg, modelCopy.AgentLLMModelID)
+		if skillID := strings.TrimSpace(req.CopySkillID); skillID != "" {
+			if sk, sErr := a.store.GetCopySkill(skillID); sErr == nil && sk != nil && strings.TrimSpace(sk.SystemRule) != "" {
+				if lc := a.resolveLLMClient(modelCopy.AgentLLMModelID, cfg); lc != nil {
+					emitLog("正在按文案 Skill「" + sk.Name + "」润色提示词…")
+					enhCtx, enhCancel := context.WithTimeout(context.Background(), 30*time.Second)
+					if enhanced, eErr := lc.EnhanceMediaPrompt(enhCtx, mode, taskIn.Prompt, sk.SystemRule); eErr == nil && enhanced != "" {
+						taskIn.Prompt = enhanced
+						emitLog("提示词润色完成")
+					}
+					enhCancel()
+				}
+			}
+		}
 		timeout := modelCopy.PollTimeoutSec
 		if timeout < 120 {
 			timeout = 300

@@ -30,9 +30,9 @@
   --status-amber: #D97706;
   --status-red: #DC2626;
 
-  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.04), 0 0 0 1px #E6E4DF;
-  --shadow-float: 0 8px 20px rgba(24, 24, 27, 0.14), 0 0 0 1px #E6E4DF;
-  --shadow-phone: 0 10px 24px rgba(24, 24, 27, 0.20), 0 0 0 1px rgba(24, 24, 27, 0.10);
+  --shadow-card: none;
+  --shadow-float: 0 6px 16px rgba(24, 24, 27, 0.12), 0 0 0 1px #E6E4DF;
+  --shadow-phone: 0 8px 20px rgba(24, 24, 27, 0.16), 0 0 0 1px rgba(24, 24, 27, 0.10);
 }
 
 :root.dark {
@@ -65,9 +65,9 @@
   --status-amber: #F59E0B;
   --status-red: #EF4444;
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px #272A33;
-  --shadow-float: 0 10px 26px rgba(0, 0, 0, 0.48), 0 0 0 1px #323642;
-  --shadow-phone: 0 12px 28px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  --shadow-card: none;
+  --shadow-float: 0 8px 20px rgba(0, 0, 0, 0.42), 0 0 0 1px #323642;
+  --shadow-phone: 0 10px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.10);
 }
 
 * {
@@ -172,8 +172,8 @@ input[type="range"].apple-slider::-webkit-slider-thumb:hover {
 
 .apple-card {
   background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
   border-radius: 14px;
-  box-shadow: var(--shadow-card);
 }
 
 .apple-input {
@@ -201,15 +201,11 @@ input[type="range"].apple-slider::-webkit-slider-thumb:hover {
   color: var(--cta-ink);
   border-radius: 9px;
   font-weight: 500;
-  transition: background 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
+  transition: background 0.12s ease, opacity 0.12s ease;
 }
 
 .apple-btn-primary:hover:not(:disabled) {
   background: var(--cta-hover);
-}
-
-.apple-btn-primary:active:not(:disabled) {
-  transform: scale(0.985);
 }
 
 .apple-btn-primary:disabled {
@@ -223,16 +219,12 @@ input[type="range"].apple-slider::-webkit-slider-thumb:hover {
   border: 1px solid var(--border-hairline);
   border-radius: 9px;
   font-weight: 500;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .apple-btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--border-strong);
-}
-
-.apple-btn-secondary:active:not(:disabled) {
-  transform: scale(0.985);
 }
 
 .apple-btn-secondary:disabled {

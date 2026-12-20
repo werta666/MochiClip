@@ -171,6 +171,7 @@ export interface AIGenMessageDTO {
 export interface AIGenTaskRequest {
   mode: 'image' | 'video'
   modelID: string
+  copySkillID?: string
   prompt: string
   size: string
   durationSec: number
@@ -256,6 +257,17 @@ export interface PostingSkill {
   sourceRef: string
   platform: string
   description: string
+}
+
+export interface CopySkill {
+  id: string
+  name: string
+  category: string
+  description: string
+  systemRule: string
+  isBuiltin: boolean
+  createdAt: string
+  updatedAt: string
 }
 
 export interface SlideCard {
@@ -404,6 +416,7 @@ export interface GenerateRequest {
   templateMode: 'stock_mix' | 'web_anim' | 'static_audio'
   topic: string
   style: string
+  copySkillID?: string
   language: string
   targetDuration: number
   script: string

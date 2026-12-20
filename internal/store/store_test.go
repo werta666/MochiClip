@@ -119,4 +119,27 @@ func TestStoreRoundtrip(t *testing.T) {
 	if err := s.DeleteTemplate("tpl-custom-1"); err != nil {
 		t.Fatalf("DeleteTemplate: %v", err)
 	}
+
+	// Copy Skills (auto-seeded + CRUD)
+	csks, err := s.ListCopySkills()
+	if err != nil || len(csks) < 7 {
+		t.Fatalf("expected >=7 auto-seeded copy skills, got %d err=%v", len(csks), err)
+	}
+	cs := CopySkill{
+		ID:          "copy-test-1",
+		Name:        "测试口播 Skill",
+		Category:    "短视频口播",
+		Description: "单元测试",
+		SystemRule:  "只讲结论，每句不超过12字。",
+	}
+	if err := s.UpsertCopySkill(cs); err != nil {
+		t.Fatalf("UpsertCopySkill: %v", err)
+	}
+	gotCS, err := s.GetCopySkill("copy-test-1")
+	if err != nil || gotCS.SystemRule != cs.SystemRule || gotCS.Category != "短视频口播" {
+		t.Fatalf("GetCopySkill mismatch: %+v err=%v", gotCS, err)
+	}
+	if err := s.DeleteCopySkill("copy-test-1"); err != nil {
+		t.Fatalf("DeleteCopySkill: %v", err)
+	}
 }

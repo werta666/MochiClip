@@ -3,14 +3,21 @@ import { Check, Copy, Image as ImageIcon, Layers, Loader2, Sparkles, Wand2 } fro
 import { app, parseTags } from '../api'
 import { AppleSelect } from './AppleSelect'
 import { Lightbox } from './Lightbox'
-import type { MediaModel, PostDTO, PostingSkill, SizePreset, SlideCard } from '../types'
+import type { MediaModel, PostDTO, SizePreset, SlideCard } from '../types'
+
+interface SkillOption {
+  id: string
+  name: string
+  description: string
+  badge: string
+}
 
 interface PostStudioPanelProps {
   onPostSaved: (post: PostDTO) => void
 }
 
 export function PostStudioPanel({ onPostSaved }: PostStudioPanelProps) {
-  const [skills, setSkills] = useState<PostingSkill[]>([])
+  const [skills, setSkills] = useState<SkillOption[]>([])
   const [skillID, setSkillID] = useState('xhs_koc')
   const [platform, setPlatform] = useState('xiaohongshu')
   const [slideCount, setSlideCount] = useState('4')
@@ -37,12 +44,36 @@ export function PostStudioPanel({ onPostSaved }: PostStudioPanelProps) {
   const [lightbox, setLightbox] = useState<{ src: string; title: string; filePath?: string } | null>(null)
 
   useEffect(() => {
-    app()?.ListPostingSkills().then((list) => {
-      if (list && list.length > 0) {
-        setSkills(list)
-        setSkillID(list[0].id)
-      }
-    }).catch(() => {})
+    const loadSkills = async () => {
+      try {
+        const custom = await app()?.ListCopySkills()
+        if (custom && custom.length > 0) {
+          const mapped: SkillOption[] = custom.map((sk) => ({
+            id: sk.id,
+            name: sk.name,
+            description: sk.description,
+            badge: sk.category,
+          }))
+          setSkills(mapped)
+          setSkillID((mapped.find((s) => s.id === 'xhs_koc') || mapped[0]).id)
+          return
+        }
+      } catch {}
+      try {
+        const list = await app()?.ListPostingSkills()
+        if (list && list.length > 0) {
+          const mapped: SkillOption[] = list.map((sk) => ({
+            id: sk.id,
+            name: sk.name,
+            description: sk.description,
+            badge: sk.sourceRef,
+          }))
+          setSkills(mapped)
+          setSkillID(mapped[0].id)
+        }
+      } catch {}
+    }
+    loadSkills()
     app()?.ListMediaModels('image').then((ms) => {
       if (ms && ms.length > 0) {
         setImageModels(ms)
@@ -145,9 +176,9 @@ export function PostStudioPanel({ onPostSaved }: PostStudioPanelProps) {
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.7} />
-            <h2 className="text-[14px] font-semibold">GitHub 顶级发文 Skill 选择</h2>
+            <h2 className="text-[14px] font-semibold">文案 Skill 选择</h2>
           </div>
-          <span className="text-[11px] text-[var(--ink-tertiary)]">{currentSkill?.sourceRef}</span>
+          <span className="text-[11px] text-[var(--ink-tertiary)]">{currentSkill?.badge}</span>
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">

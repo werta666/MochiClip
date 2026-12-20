@@ -27,6 +27,7 @@ import type {
   AnimPreset,
   AnimSkill,
   AppSettings,
+  CopySkill,
   MediaEnv,
   MediaModel,
   PostDTO,
@@ -79,6 +80,8 @@ export function Studio({
   const [batchTopicsText, setBatchTopicsText] = useState('')
   const [animSkills, setAnimSkills] = useState<AnimSkill[]>([])
   const [animSkillID, setAnimSkillID] = useState('motion-graphics-pro')
+  const [copySkills, setCopySkills] = useState<CopySkill[]>([])
+  const [copySkillID, setCopySkillID] = useState('')
   const [topic, setTopic] = useState('')
   const [style, setStyle] = useState('口播干货')
   const [targetDuration, setTargetDuration] = useState('45')
@@ -142,6 +145,7 @@ export function Studio({
     app()?.ListVoices().then((v) => v && setVoices(v)).catch(() => {})
     app()?.GetAnimPresets().then((p) => p && setAnimPresets(p)).catch(() => {})
     app()?.ListAnimSkills().then((s) => s && setAnimSkills(s)).catch(() => {})
+    app()?.ListCopySkills().then((s) => s && setCopySkills(s)).catch(() => {})
     app()?.ListTemplates().then((t) => {
       if (t && t.length > 0) {
         setTemplates(t)
@@ -187,6 +191,11 @@ export function Studio({
   }, [injectedAudioPath, onConsumeInjectedAudio])
 
   const activeTemplate = templates.find((t) => t.id === selectedTplID) || templates[0]
+  useEffect(() => {
+    if (activeTemplate?.config.subtitleSafeZone) {
+      setSafeZone(activeTemplate.config.subtitleSafeZone)
+    }
+  }, [activeTemplate?.id])
   const activeVideoModel = videoModels.find((m) => m.id === selectedVidModelID) || videoModels[0]
   const vidMinSec = activeVideoModel?.minDurationSec && activeVideoModel.minDurationSec > 0 ? activeVideoModel.minDurationSec : 1
   const vidMaxSec =
@@ -242,6 +251,7 @@ export function Studio({
       const plan = await app()?.GenerateScript({
         topic: topic.trim(),
         style,
+        copySkillID: copySkillID || undefined,
         language,
         targetDurationSec: Number(targetDuration) || 45,
         customPrompt: '',
@@ -370,7 +380,13 @@ export function Studio({
       }
       setErrorMsg('')
       try {
-        const taskID = await app()?.StartBatchTemplateGenerate(activeTemplate.id, batchTopicList, externalAudioPath)
+        const taskID = await app()?.StartBatchTemplateGenerate(
+          activeTemplate.id,
+          batchTopicList,
+          externalAudioPath,
+          copySkillID,
+          safeZone,
+        )
         if (taskID) {
           setActiveTaskID(taskID)
           setProgress({ taskID, stage: 'start', percent: 2, message: `按模板「${activeTemplate.name}」启动队列…`, status: 'running', videoID: '', error: '' })
@@ -394,6 +410,7 @@ export function Studio({
         templateMode,
         topic: topic.trim() || script.trim().slice(0, 18) || '音频成片',
         style,
+        copySkillID: copySkillID || undefined,
         language,
         targetDuration: Number(targetDuration) || 45,
         script,
@@ -570,24 +587,35 @@ export function Studio({
                 />
 
                 <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const p = await app()?.SelectAudioFile()
-                      if (p) setExternalAudioPath(p)
-                    }}
-                    className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span className="max-w-[260px] truncate">
-                      {externalAudioPath ? `已绑定音频：${externalAudioPath.split(/[\\/]/).pop()}` : '可选：丢入本地音频直接套模板'}
-                    </span>
-                  </button>
-                  {externalAudioPath && (
-                    <button type="button" onClick={() => setExternalAudioPath('')} className="text-[11.5px] text-[var(--ink-tertiary)]">
-                      清除音频
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AppleSelect
+                      value={copySkillID}
+                      onChange={setCopySkillID}
+                      className="w-56"
+                      options={[
+                        { value: '', label: '默认文案 Skill（不注入）' },
+                        ...copySkills.map((sk) => ({ value: sk.id, label: `${sk.name} · ${sk.category}` })),
+                      ]}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const p = await app()?.SelectAudioFile()
+                        if (p) setExternalAudioPath(p)
+                      }}
+                      className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span className="max-w-[220px] truncate">
+                        {externalAudioPath ? `已绑定音频：${externalAudioPath.split(/[\\/]/).pop()}` : '可选：丢入本地音频直接套模板'}
+                      </span>
                     </button>
-                  )}
+                    {externalAudioPath && (
+                      <button type="button" onClick={() => setExternalAudioPath('')} className="text-[11.5px] text-[var(--ink-tertiary)]">
+                        清除音频
+                      </button>
+                    )}
+                  </div>
                   <span className="tabular-nums text-[12px] text-[var(--ink-tertiary)]">
                     待生成：{batchTopicList.length || (externalAudioPath ? 1 : 0)} 条
                   </span>
@@ -600,7 +628,7 @@ export function Studio({
                 <PhonePreview
                   mode="template_run"
                   aspect={activeTemplate?.config.aspect || '9:16'}
-                  safeZone={activeTemplate?.config.subtitleSafeZone || 'douyin'}
+                  safeZone={safeZone}
                   onSafeZoneChange={setSafeZone}
                   title={batchTopicList[0] || activeTemplate?.name || '模板预览'}
                   subtitleSample={batchTopicList[0] || activeTemplate?.description || ''}
@@ -699,6 +727,28 @@ export function Studio({
                       <span className="text-[11px] text-[var(--ink-secondary)]">秒</span>
                     </div>
                   </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12px] text-[var(--ink-secondary)]">文案 Skill</span>
+                    <AppleSelect
+                      value={copySkillID}
+                      onChange={setCopySkillID}
+                      className="w-60"
+                      options={[
+                        { value: '', label: '默认（不使用 Skill）' },
+                        ...copySkills.map((sk) => ({ value: sk.id, label: `${sk.name} · ${sk.category}` })),
+                      ]}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onGoTemplates}
+                    className="text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+                  >
+                    管理文案 Skill
+                  </button>
                 </div>
 
                 <div className="mt-4 flex items-center justify-between">

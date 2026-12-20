@@ -38,12 +38,13 @@ type PostPlan struct {
 }
 
 type GeneratePostRequest struct {
-	Topic       string `json:"topic"`
-	Draft       string `json:"draft"`
-	SkillID     string `json:"skillID"`
-	Platform    string `json:"platform"` // xiaohongshu | douyin | multi
-	SlideCount  int    `json:"slideCount"`
-	ImageStyle  string `json:"imageStyle"` // ins极简 | 苹果科技感 | 胶片素人感 | 扁平插画
+	Topic            string `json:"topic"`
+	Draft            string `json:"draft"`
+	SkillID          string `json:"skillID"`
+	CustomSystemRule string `json:"customSystemRule"`
+	Platform         string `json:"platform"` // xiaohongshu | douyin | multi
+	SlideCount       int    `json:"slideCount"`
+	ImageStyle       string `json:"imageStyle"` // ins极简 | 苹果科技感 | 胶片素人感 | 扁平插画
 }
 
 // BuiltinSkills distills top GitHub Xiaohongshu / social posting & image-prompt skills.
@@ -132,13 +133,16 @@ func GeneratePost(ctx context.Context, client *llm.Client, req GeneratePostReque
 	if slideCount > 8 {
 		slideCount = 8
 	}
-	skill := FindSkill(req.SkillID)
+	skillRule := strings.TrimSpace(req.CustomSystemRule)
+	if skillRule == "" {
+		skillRule = FindSkill(req.SkillID).SystemRule
+	}
 	imgStyle := strings.TrimSpace(req.ImageStyle)
 	if imgStyle == "" {
 		imgStyle = "苹果极简高级感"
 	}
 
-	system := skill.SystemRule + `
+	system := skillRule + `
 
 你必须严格只返回一个合法 JSON 对象，禁止输出任何额外说明或 markdown 前后缀。JSON Schema 如下：
 {

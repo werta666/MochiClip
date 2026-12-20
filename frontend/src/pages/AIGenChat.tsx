@@ -22,6 +22,7 @@ import { Lightbox } from '../components/Lightbox'
 import type {
   AIGenMessageDTO,
   AIGenTaskRequest,
+  CopySkill,
   MediaModel,
   MediaRefDTO,
   MediaRefInput,
@@ -226,6 +227,8 @@ export function AIGenChat({ onGoSettings }: AIGenChatProps) {
   const [sizes, setSizes] = useState<SizePreset[]>(FALLBACK_SIZES)
   const [size, setSize] = useState('1080x1920')
   const [durationStr, setDurationStr] = useState('5')
+  const [copySkills, setCopySkills] = useState<CopySkill[]>([])
+  const [copySkillID, setCopySkillID] = useState('')
 
   const [messages, setMessages] = useState<AIGenMessageDTO[]>([])
   const [logs, setLogs] = useState<Record<string, string>>({})
@@ -306,6 +309,10 @@ export function AIGenChat({ onGoSettings }: AIGenChatProps) {
 
     app()?.ListAIGenMessages().then((list) => {
       if (list) setMessages(sortMessagesAsc(list))
+    }).catch(() => {})
+
+    app()?.ListCopySkills().then((list) => {
+      if (list) setCopySkills(list)
     }).catch(() => {})
   }, [])
 
@@ -524,6 +531,7 @@ export function AIGenChat({ onGoSettings }: AIGenChatProps) {
     const req: AIGenTaskRequest = {
       mode,
       modelID: activeModel.id,
+      copySkillID: copySkillID || undefined,
       prompt: trimmed,
       size,
       durationSec: finalDuration,
@@ -934,6 +942,25 @@ export function AIGenChat({ onGoSettings }: AIGenChatProps) {
             openUp={!isEmpty}
             menuWidthClass="w-56"
           />
+
+          {/* Copy Skill Pill */}
+          {copySkills.length > 0 && (
+            <PillSelect
+              value={copySkillID}
+              onChange={setCopySkillID}
+              options={[
+                { value: '', label: '不用 Skill' },
+                ...copySkills.map((sk) => ({
+                  value: sk.id,
+                  label: sk.name,
+                  hint: sk.category,
+                })),
+              ]}
+              placeholder="文案 Skill"
+              openUp={!isEmpty}
+              menuWidthClass="w-60"
+            />
+          )}
 
           {/* Video-only First/Last Mode Pill */}
           {mode === 'video' && (

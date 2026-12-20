@@ -40,6 +40,8 @@ type GenerateRequest struct {
 	Language          string `json:"language"`
 	TargetDurationSec int    `json:"targetDurationSec"`
 	CustomPrompt      string `json:"customPrompt"`
+	CopySkillID       string `json:"copySkillID"`
+	CopySkillRule     string `json:"copySkillRule"`
 }
 
 type Preset struct {
@@ -320,6 +322,10 @@ JSON 结构如下：
   "xhs_tags": ["话题1", "话题2", "话题3", "话题4"]
 }`
 
+	if rule := strings.TrimSpace(req.CopySkillRule); rule != "" {
+		system += "\n\n【文案 Skill 指导规则】\n" + rule
+	}
+
 	user := fmt.Sprintf(
 		"主题：%s\n风格：%s\n语言：%s\n目标时长：约 %d 秒（中文约 %d 字，英文约 %d 词）\n建议分镜数：%d 个。\nvisual_keywords 必须使用简短准确的英文画面关键词（适合 Pexels/Pixabay 搜索）。\n额外要求：%s",
 		topic, style, lang, dur, approxChars, approxChars, sceneCount, strings.TrimSpace(req.CustomPrompt),
@@ -334,6 +340,27 @@ JSON 结构如下：
 		return nil, fmt.Errorf("解析 LLM JSON 失败: %w", err)
 	}
 	return plan, nil
+}
+
+// EnhanceMediaPrompt applies a user-selected CopySkill rule to polish an image/video generation prompt.
+// Preserves @图片N / @图N references verbatim so image ordering stays intact.
+func (c *Client) EnhanceMediaPrompt(ctx context.Context, mode, prompt, skillRule string) (string, error) {
+	rule := strings.TrimSpace(skillRule)
+	orig := strings.TrimSpace(prompt)
+	if rule == "" || orig == "" {
+		return orig, nil
+	}
+	system := "你是 AI 画面提示词润色专家。根据以下文案/提示词 Skill 规则优化用户的" + mode + "提示词。\n" +
+		"硬性要求：\n1. 完整保留原文中所有的 @图片1、@图片2、@图1 等引用标记及顺序。\n2. 只输出最终优化后的提示词文本本身，不要任何解释、标题或引号。\n\n【Skill 规则】\n" + rule
+	out, err := c.chat(ctx, system, orig, 0.5)
+	if err != nil {
+		return "", err
+	}
+	out = strings.TrimSpace(strings.Trim(out, "`\""))
+	if out == "" {
+		return orig, nil
+	}
+	return out, nil
 }
 
 // ParseScriptPlanJSON strips optional markdown code fences and extracts the JSON object robustly.

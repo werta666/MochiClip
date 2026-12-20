@@ -6,6 +6,7 @@ import type {
   AnimSkill,
   AppSettings,
   AssemblePreview,
+  CopySkill,
   ExportVoiceResult,
   ExportedAudioDTO,
   GenerateRequest,
@@ -74,11 +75,15 @@ interface WailsApp {
   StartAIGenTask: (req: AIGenTaskRequest) => Promise<AIGenMessageDTO>
   GetAnimPresets: () => Promise<AnimPreset[]>
   ListPostingSkills: () => Promise<PostingSkill[]>
+  ListCopySkills: () => Promise<CopySkill[]>
+  SaveCopySkill: (sk: CopySkill) => Promise<CopySkill>
+  DeleteCopySkill: (id: string) => Promise<void>
   TestLLM: (baseURL: string, apiKey: string, model: string) => Promise<string>
   TestImageGen: (baseURL: string, apiKey: string, model: string, size: string) => Promise<string>
   GenerateScript: (req: {
     topic: string
     style: string
+    copySkillID?: string
     language: string
     targetDurationSec: number
     customPrompt: string
@@ -111,7 +116,13 @@ interface WailsApp {
   ListTemplates: () => Promise<VideoTemplate[]>
   SaveTemplate: (tpl: VideoTemplate) => Promise<VideoTemplate>
   DeleteTemplate: (id: string) => Promise<void>
-  StartBatchTemplateGenerate: (templateID: string, topics: string[], externalAudioPath: string) => Promise<string>
+  StartBatchTemplateGenerate: (
+    templateID: string,
+    topics: string[],
+    externalAudioPath: string,
+    copySkillID?: string,
+    safeZoneOverride?: string,
+  ) => Promise<string>
   ReloginAccount: (accountID: string) => Promise<AccountRecord>
   GeneratePostContent: (req: {
     topic: string

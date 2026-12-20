@@ -205,14 +205,14 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => e.key === 'Enter' && openInspector(v)}
-                className="apple-card group cursor-pointer overflow-hidden text-left transition-transform duration-200 hover:-translate-y-0.5"
+                className="apple-card group cursor-pointer overflow-hidden text-left transition-colors hover:border-[var(--border-strong)]"
               >
                 <div className="relative aspect-[9/16] w-full overflow-hidden bg-black/80">
                   {v.thumbURL ? (
                     <img
                       src={v.thumbURL}
                       alt={v.topic}
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      className="h-full w-full object-cover"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-white/30">
@@ -269,11 +269,11 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
               role="button"
               tabIndex={0}
               onKeyDown={(e) => e.key === 'Enter' && setSelectedPost(p)}
-              className="apple-card group cursor-pointer overflow-hidden text-left transition-transform duration-200 hover:-translate-y-0.5"
+              className="apple-card group cursor-pointer overflow-hidden text-left transition-colors hover:border-[var(--border-strong)]"
             >
               <div className="relative aspect-[3/4] w-full overflow-hidden bg-[var(--bg-card-subtle)]">
                 {p.imageURLs?.[0] ? (
-                  <img src={p.imageURLs[0]} alt={p.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                  <img src={p.imageURLs[0]} alt={p.title} className="h-full w-full object-cover" />
                 ) : (
                   <div className="flex h-full items-center justify-center text-[var(--ink-tertiary)]">
                     <ImageIcon className="h-8 w-8" />

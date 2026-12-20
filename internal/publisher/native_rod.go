@@ -55,13 +55,36 @@ func (n *NativeRodPublisher) UpdateConfig(browserPath string, headless bool, pro
 
 func (n *NativeRodPublisher) Name() string { return "native_rod" }
 
-func (n *NativeRodPublisher) resolveBrowser() string {
-	if p := strings.TrimSpace(n.BrowserPath); p != "" {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p
+func (n *NativeRodPublisher) browserCandidates() []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		if info, err := os.Stat(p); err != nil || info.IsDir() {
+			return
+		}
+		key := strings.ToLower(filepath.Clean(p))
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, p)
 		}
 	}
-	return webrender.FindBrowser()
+	add(n.BrowserPath)
+	for _, c := range webrender.BrowserCandidates() {
+		add(c)
+	}
+	return out
+}
+
+func (n *NativeRodPublisher) resolveBrowser() string {
+	cands := n.browserCandidates()
+	if len(cands) > 0 {
+		return cands[0]
+	}
+	return ""
 }
 
 func (n *NativeRodPublisher) profileDir(accountID string) string {
@@ -102,49 +125,55 @@ func (n *NativeRodPublisher) CheckSetup(_ context.Context) SetupStatus {
 }
 
 func (n *NativeRodPublisher) launchBrowser(ctx context.Context, profileDir string, headless bool) (*rod.Browser, func(), error) {
-	bin := n.resolveBrowser()
-	if bin == "" {
+	cands := n.browserCandidates()
+	if len(cands) == 0 {
 		return nil, nil, errors.New("未找到 Chrome 或 Edge 浏览器")
 	}
 	if err := os.MkdirAll(profileDir, 0o755); err != nil {
 		return nil, nil, err
 	}
 
-	// IMPORTANT: Leakless(false) avoids Windows Defender false-positive blocks on leakless.exe.
-	l := launcher.New().
-		Bin(bin).
-		UserDataDir(profileDir).
-		Headless(headless).
-		Leakless(false).
-		Set("disable-blink-features", "AutomationControlled").
-		Set("no-first-run").
-		Set("no-default-browser-check").
-		Set("window-size", "1180,820")
+	var lastErr error
+	for _, bin := range cands {
+		// IMPORTANT: Leakless(false) avoids Windows Defender false-positive blocks on leakless.exe.
+		l := launcher.New().
+			Bin(bin).
+			UserDataDir(profileDir).
+			Headless(headless).
+			Leakless(false).
+			Set("disable-blink-features", "AutomationControlled").
+			Set("no-first-run").
+			Set("no-default-browser-check").
+			Set("window-size", "1180,820")
 
-	if !headless {
-		// Ensure window opens visibly in foreground without automation infobar.
-		l = l.Delete("enable-automation")
-	}
-	if p := strings.TrimSpace(n.ProxyURL); p != "" {
-		l = l.Proxy(p)
-	}
+		if !headless {
+			l = l.Delete("enable-automation")
+		}
+		if p := strings.TrimSpace(n.ProxyURL); p != "" {
+			l = l.Proxy(p)
+		}
 
-	controlURL, err := l.Context(ctx).Launch()
-	if err != nil {
-		return nil, nil, fmt.Errorf("启动浏览器失败: %w", err)
-	}
+		controlURL, err := l.Context(ctx).Launch()
+		if err != nil {
+			// Automatically fall back to next browser candidate (e.g. broken Chrome SxS -> healthy Edge/Chrome).
+			lastErr = fmt.Errorf("%s: %w", bin, err)
+			continue
+		}
 
-	browser := rod.New().ControlURL(controlURL).Context(ctx)
-	if err := browser.Connect(); err != nil {
-		l.Kill()
-		return nil, nil, fmt.Errorf("连接浏览器 CDP 失败: %w", err)
-	}
+		browser := rod.New().ControlURL(controlURL).Context(ctx)
+		if err := browser.Connect(); err != nil {
+			l.Kill()
+			lastErr = fmt.Errorf("%s CDP: %w", bin, err)
+			continue
+		}
 
-	cleanup := func() {
-		_ = browser.Close()
-		l.Kill()
+		cleanup := func() {
+			_ = browser.Close()
+			l.Kill()
+		}
+		return browser, cleanup, nil
 	}
-	return browser, cleanup, nil
+	return nil, nil, fmt.Errorf("启动浏览器失败（已尝试 %d 个候选）: %w", len(cands), lastErr)
 }
 
 func newStealthPage(browser *rod.Browser) (*rod.Page, error) {

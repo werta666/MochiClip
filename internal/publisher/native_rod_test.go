@@ -151,3 +151,26 @@ func TestNativeRod_RealOnlineCheckAuthAndStealthSmoke(t *testing.T) {
 	}
 	t.Logf("PASS CheckAuth online expired: %s", msg)
 }
+
+func TestBrowserCandidatesAndLaunchFallback(t *testing.T) {
+	tmp := t.TempDir()
+	broken := filepath.Join(tmp, "broken-chrome.exe")
+	if err := os.WriteFile(broken, []byte("not-a-valid-pe-binary"), 0o755); err != nil {
+		t.Fatalf("write fake browser: %v", err)
+	}
+	pub := NewNativeRodPublisher(tmp, broken, true, "")
+	cands := pub.browserCandidates()
+	if len(cands) < 2 {
+		t.Skipf("need at least 1 real system browser alongside broken stub, got %v", cands)
+	}
+	if cands[0] != broken {
+		t.Fatalf("expected custom path first, got %v", cands)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, cleanup, err := pub.launchBrowser(ctx, pub.profileDir("fallback-test"), true)
+	if err != nil {
+		t.Fatalf("expected launchBrowser to fall back past broken stub, got err: %v", err)
+	}
+	cleanup()
+}

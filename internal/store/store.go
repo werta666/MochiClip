@@ -209,6 +209,18 @@ type VideoTemplate struct {
 	UpdatedAt   string         `json:"updatedAt"`
 }
 
+// CopySkill describes a user-editable copywriting / script / prompt skill.
+type CopySkill struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Category    string `json:"category"` // 短视频口播 | 图文种草 | 提示词润色 | 通用
+	Description string `json:"description"`
+	SystemRule  string `json:"systemRule"`
+	IsBuiltin   bool   `json:"isBuiltin"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
 // LLMModel describes a user-managed OpenAI-compatible chat/reasoning model.
 type LLMModel struct {
 	ID        string `json:"id"`
@@ -436,6 +448,17 @@ CREATE TABLE IF NOT EXISTS templates (
 	updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS copy_skills (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	category TEXT NOT NULL DEFAULT '通用',
+	description TEXT NOT NULL DEFAULT '',
+	system_rule TEXT NOT NULL DEFAULT '',
+	is_builtin INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS llm_models (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
@@ -512,6 +535,9 @@ CREATE TABLE IF NOT EXISTS ai_gen_messages (
 		return err
 	}
 	if err := s.seedDefaultTemplates(); err != nil {
+		return err
+	}
+	if err := s.seedDefaultCopySkills(); err != nil {
 		return err
 	}
 	if err := s.seedDefaultLLMModels(); err != nil {
@@ -687,6 +713,133 @@ func (s *Store) GetTemplate(id string) (*VideoTemplate, error) {
 
 func (s *Store) DeleteTemplate(id string) error {
 	_, err := s.db.Exec(`DELETE FROM templates WHERE id = ?`, id)
+	return err
+}
+
+// Copy Skills (user-editable script/copy/prompt skills across all Studio modes & AI Gen chat)
+
+func (s *Store) seedDefaultCopySkills() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM copy_skills`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	now := time.Now().Format(time.RFC3339)
+	defaults := []CopySkill{
+		{
+			ID: "hook_3sec", Name: "短视频 3 秒黄金钩子口播", Category: "短视频口播", IsBuiltin: true,
+			Description: "反常识开场 + 痛点场景 + 3 条可执行要点 + 评论区互动收尾，适合抖音/快手/视频号",
+			SystemRule:  "你是高完播短视频口播编导：第 1 句必须用反常识结论或强痛点数字抓人（<=18字）；中段用短句口语拆解 2~3 个具体可执行步骤，每句适合一口气读完；禁止空话和播音腔；结尾用轻量反问引导评论或收藏。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "story_emotional", Name: "情绪共鸣叙事口播", Category: "短视频口播", IsBuiltin: true,
+			Description: "画面感细节切入 + 转折顿悟 + 温暖金句收尾，适合夜景故事/成长感悟/音频电台",
+			SystemRule:  "你是克制有温度的故事型文案作者：用具体的时间、声音或生活细节开场，避免说教；通过一个微小转折引发共鸣；结尾留一句值得截图的短金句；语速舒缓、留白自然。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "xhs_koc", Name: "小红书真实感种草", Category: "图文种草", IsBuiltin: true,
+			Description: "5 类高点击标题 + 去 AI 味真人语气 + 呼吸感分段 + SEO 埋词与违禁词自检",
+			SystemRule:  "像真人朋友聊天一样写文案，彻底去掉说明书腔；给出反差/清单/悬念/避坑/利他 5 个视角标题；正文用短段落与克制 Emoji，自然埋入搜索长尾词；主动规避“第一/根治/全网最低”等极限违禁词。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "baoyu_cards", Name: "结构化知识图卡", Category: "图文种草", IsBuiltin: true,
+			Description: "高信息密度要点卡片：主视觉封面 + 分点干货卡 + 总结行动卡，视觉风格统一",
+			SystemRule:  "把复杂主题拆解为清爽易读的结构化知识卡片体系：每张卡片主标题 <=14 字，要点 3~4 条且每条 <=24 字；配图提示词保持统一极简纸感或中性影棚视觉风格。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "koc_review", Name: "实测避坑清单", Category: "图文种草", IsBuiltin: true,
+			Description: "先讲缺点再讲亮点、真实数据与适用人群，打造高信任高收藏内容",
+			SystemRule:  "以真实体验者视角写作：痛点引入，先说 2 个真实不足/劝退点，再列 3 个带细节的亮点与适用建议；配图强调自然光实拍感而非塑料商业图。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "prompt_master", Name: "电影感生图/视频提示词大师", Category: "提示词润色", IsBuiltin: true,
+			Description: "把简单想法扩写为 [主体+场景道具+光影色调+镜头景别+质感风格] 专业画面指令",
+			SystemRule:  "你是专业视觉导演：将用户输入扩写为清晰、具体、可直接用于生图或视频生成模型的专业提示词，明确主体动作、环境层次、自然光影、镜头运动/景深、色彩氛围与构图比例，剔除矛盾词与廉价堆砌词，默认避免乱码文字水印。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "multi_platform", Name: "多平台矩阵一稿多发", Category: "通用", IsBuiltin: true,
+			Description: "同时兼顾小红书种草、抖音强节奏与朋友圈精简语感，一套主题多端复用",
+			SystemRule:  "你是全平台新媒体总编：同一主题兼顾小红书真诚种草语感、抖音前 3 秒强冲突节奏和朋友圈克制短句，配图兼顾 3:4 与 9:16 中心安全构图。",
+			CreatedAt: now, UpdatedAt: now,
+		},
+	}
+	for _, sk := range defaults {
+		if err := s.UpsertCopySkill(sk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) UpsertCopySkill(sk CopySkill) error {
+	now := time.Now().Format(time.RFC3339)
+	if sk.CreatedAt == "" {
+		sk.CreatedAt = now
+	}
+	sk.UpdatedAt = now
+	if strings.TrimSpace(sk.Category) == "" {
+		sk.Category = "通用"
+	}
+	builtin := 0
+	if sk.IsBuiltin {
+		builtin = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO copy_skills (
+		id, name, category, description, system_rule, is_builtin, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		category = excluded.category,
+		description = excluded.description,
+		system_rule = excluded.system_rule,
+		updated_at = excluded.updated_at`,
+		sk.ID, sk.Name, sk.Category, sk.Description, sk.SystemRule, builtin, sk.CreatedAt, sk.UpdatedAt)
+	return err
+}
+
+func (s *Store) ListCopySkills() ([]CopySkill, error) {
+	rows, err := s.db.Query(`SELECT id, name, category, description, system_rule, is_builtin, created_at, updated_at
+		FROM copy_skills ORDER BY is_builtin DESC, updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CopySkill
+	for rows.Next() {
+		var sk CopySkill
+		var builtin int
+		if err := rows.Scan(&sk.ID, &sk.Name, &sk.Category, &sk.Description, &sk.SystemRule, &builtin, &sk.CreatedAt, &sk.UpdatedAt); err != nil {
+			return nil, err
+		}
+		sk.IsBuiltin = builtin == 1
+		out = append(out, sk)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetCopySkill(id string) (*CopySkill, error) {
+	var sk CopySkill
+	var builtin int
+	err := s.db.QueryRow(`SELECT id, name, category, description, system_rule, is_builtin, created_at, updated_at
+		FROM copy_skills WHERE id = ?`, id).Scan(
+		&sk.ID, &sk.Name, &sk.Category, &sk.Description, &sk.SystemRule, &builtin, &sk.CreatedAt, &sk.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	sk.IsBuiltin = builtin == 1
+	return &sk, nil
+}
+
+func (s *Store) DeleteCopySkill(id string) error {
+	_, err := s.db.Exec(`DELETE FROM copy_skills WHERE id = ?`, id)
 	return err
 }
 
