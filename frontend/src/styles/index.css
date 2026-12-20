@@ -1,0 +1,241 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #F6F5F2;
+  --bg-sidebar: #EFEDE8;
+  --bg-card: #FFFFFF;
+  --bg-card-subtle: #F8F7F4;
+  --bg-input: #F2F0EB;
+  --bg-input-focus: #FFFFFF;
+  --bg-hover: rgba(24, 24, 27, 0.045);
+  --bg-active: #FFFFFF;
+  --bg-titlebar: #FFFFFF;
+
+  --ink-primary: #18181B;
+  --ink-secondary: #5B5B63;
+  --ink-tertiary: #8B8B94;
+
+  --border-hairline: #E6E4DF;
+  --border-strong: #D4D1CA;
+
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+
+  --cta-bg: #18181B;
+  --cta-hover: #27272A;
+  --cta-ink: #FFFFFF;
+
+  --status-green: #16A34A;
+  --status-amber: #D97706;
+  --status-red: #DC2626;
+
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.04), 0 0 0 1px #E6E4DF;
+  --shadow-float: 0 8px 20px rgba(24, 24, 27, 0.14), 0 0 0 1px #E6E4DF;
+  --shadow-phone: 0 10px 24px rgba(24, 24, 27, 0.20), 0 0 0 1px rgba(24, 24, 27, 0.10);
+}
+
+:root.dark {
+  --bg-canvas: #111216;
+  --bg-sidebar: #0D0E12;
+  --bg-card: #191B21;
+  --bg-card-subtle: #14161B;
+  --bg-input: #22252E;
+  --bg-input-focus: #262A34;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: #1E212B;
+  --bg-titlebar: #15171C;
+
+  --ink-primary: #F4F4F6;
+  --ink-secondary: #9EA3AE;
+  --ink-tertiary: #676C78;
+
+  --border-hairline: #272A33;
+  --border-strong: #373B47;
+
+  --accent: #4F8BFF;
+  --accent-hover: #6BA0FF;
+  --accent-soft: rgba(79, 139, 255, 0.16);
+
+  --cta-bg: #F4F4F6;
+  --cta-hover: #E2E2E6;
+  --cta-ink: #111216;
+
+  --status-green: #22C55E;
+  --status-amber: #F59E0B;
+  --status-red: #EF4444;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px #272A33;
+  --shadow-float: 0 10px 26px rgba(0, 0, 0, 0.48), 0 0 0 1px #323642;
+  --shadow-phone: 0 12px 28px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
+  font-family: inherit;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.wails-drag {
+  --wails-draggable: drag;
+}
+
+.wails-no-drag {
+  --wails-draggable: no-drag;
+}
+
+/* Clean slender scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 136, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 136, 0.42);
+}
+
+/* Editorial studio dot-grid preview backdrop */
+.studio-dot-grid {
+  background-color: var(--bg-card-subtle);
+  background-image: radial-gradient(rgba(128, 128, 136, 0.22) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Modern range slider */
+input[type="range"].apple-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--border-strong);
+  outline: none;
+}
+
+input[type="range"].apple-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type="range"].apple-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+/* Studio surfaces */
+.glass-sidebar {
+  background: var(--bg-sidebar);
+}
+
+.glass-bar {
+  background: var(--bg-titlebar);
+}
+
+.apple-card {
+  background: var(--bg-card);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.apple-input {
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  outline: none;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.apple-input:focus {
+  background: var(--bg-input-focus);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.apple-input::placeholder {
+  color: var(--ink-tertiary);
+}
+
+/* High-contrast obsidian primary button (distinct from pure Mac blue) */
+.apple-btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-radius: 9px;
+  font-weight: 500;
+  transition: background 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
+}
+
+.apple-btn-primary:hover:not(:disabled) {
+  background: var(--cta-hover);
+}
+
+.apple-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.apple-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.apple-btn-secondary {
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+  font-weight: 500;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.apple-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.apple-btn-secondary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.apple-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

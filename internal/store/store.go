@@ -1,0 +1,1623 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const settingsKey = "app_settings"
+
+type AppSettings struct {
+	// LLM
+	LLMProvider string `json:"llmProvider"`
+	LLMBaseURL  string `json:"llmBaseURL"`
+	LLMAPIKey   string `json:"llmAPIKey"`
+	LLMModel    string `json:"llmModel"`
+
+	// Stock materials
+	PexelsAPIKey     string `json:"pexelsAPIKey"`
+	PixabayAPIKey    string `json:"pixabayAPIKey"`
+	LocalMaterialDir string `json:"localMaterialDir"`
+	AutoDownloadDir  string `json:"autoDownloadDir"`
+
+	// TTS (Edge / OpenAI-compat / Local Windows SAPI / Custom HTTP)
+	TTSProvider          string `json:"ttsProvider"` // edge | openai | local_sapi | custom_http
+	TTSVoice             string `json:"ttsVoice"`
+	TTSRate              string `json:"ttsRate"`
+	TTSPitch             string `json:"ttsPitch"`
+	EdgeChromiumVersion  string `json:"edgeChromiumVersion"`
+	OpenAITTSURL         string `json:"openaiTTSURL"`
+	OpenAITTSKey         string `json:"openaiTTSKey"`
+	OpenAITTSModel       string `json:"openaiTTSModel"`
+	OpenAITTSVoice       string `json:"openaiTTSVoice"`
+	CustomTTSURL         string `json:"customTTSURL"`
+	CustomTTSHeadersJSON string `json:"customTTSHeadersJSON"`
+
+	// Image Gen API (OpenAI-compat / SiliconFlow Flux / Custom)
+	ImageGenProvider string `json:"imageGenProvider"` // siliconflow | openai | custom
+	ImageGenBaseURL  string `json:"imageGenBaseURL"`
+	ImageGenAPIKey   string `json:"imageGenAPIKey"`
+	ImageGenModel    string `json:"imageGenModel"`
+	ImageGenSize     string `json:"imageGenSize"`
+
+	// AI Video Gen API (SiliconFlow Wan2.1 / OpenAI-compat / Custom)
+	VideoGenProvider string `json:"videoGenProvider"` // siliconflow | openai_compat | custom
+	VideoGenBaseURL  string `json:"videoGenBaseURL"`
+	VideoGenAPIKey   string `json:"videoGenAPIKey"`
+	VideoGenModel    string `json:"videoGenModel"`
+	VideoGenEnabled  bool   `json:"videoGenEnabled"`
+
+	// Rendering
+	FFmpegPath    string `json:"ffmpegPath"`
+	FFprobePath   string `json:"ffprobePath"`
+	HWAccel       string `json:"hwAccel"` // auto | h264_nvenc | h264_qsv | h264_amf | libx264
+	DefaultFont   string `json:"defaultFont"`
+	DefaultAspect string `json:"defaultAspect"` // 9:16 | 16:9
+
+	// Native Publisher (Pure-Go go-rod + stealth driving local Chrome/Edge)
+	BrowserPath          string `json:"browserPath"`
+	PublishHeadless      bool   `json:"publishHeadless"`
+	AutoClickPublish     bool   `json:"autoClickPublish"`
+	MinDelaySec          int    `json:"minDelaySec"`
+	MaxDelaySec          int    `json:"maxDelaySec"`
+	DailyLimitPerAccount int    `json:"dailyLimitPerAccount"`
+	ProxyURL             string `json:"proxyURL"`
+
+	// UI
+	Theme string `json:"theme"` // light | dark | system
+}
+
+func DefaultSettings() AppSettings {
+	font := "Microsoft YaHei"
+	if runtime.GOOS == "darwin" {
+		font = "PingFang SC"
+	}
+	return AppSettings{
+		LLMProvider:          "deepseek",
+		LLMBaseURL:           "https://api.deepseek.com/v1",
+		LLMModel:             "deepseek-chat",
+		TTSProvider:          "edge",
+		TTSVoice:             "zh-CN-XiaoxiaoNeural",
+		TTSRate:              "+0%",
+		TTSPitch:             "+0Hz",
+		EdgeChromiumVersion:  "143.0.3650.75",
+		OpenAITTSURL:         "https://api.openai.com/v1",
+		OpenAITTSModel:       "tts-1",
+		OpenAITTSVoice:       "alloy",
+		ImageGenProvider:     "siliconflow",
+		ImageGenBaseURL:      "https://api.siliconflow.cn/v1",
+		ImageGenModel:        "black-forest-labs/FLUX.1-schnell",
+		ImageGenSize:         "768x1024",
+		VideoGenProvider:     "siliconflow",
+		VideoGenBaseURL:      "https://api.siliconflow.cn/v1",
+		VideoGenModel:        "Wan-AI/Wan2.1-T2V-14B",
+		HWAccel:              "auto",
+		DefaultFont:          font,
+		DefaultAspect:        "9:16",
+		PublishHeadless:      false,
+		AutoClickPublish:     true,
+		MinDelaySec:          45,
+		MaxDelaySec:          180,
+		DailyLimitPerAccount: 5,
+		Theme:                "light",
+	}
+}
+
+type VideoRecord struct {
+	ID           string  `json:"id"`
+	Topic        string  `json:"topic"`
+	Script       string  `json:"script"`
+	ScenesJSON   string  `json:"scenesJSON"`
+	DouyinTitle  string  `json:"douyinTitle"`
+	DouyinTags   string  `json:"douyinTags"`
+	XHSTitle     string  `json:"xhsTitle"`
+	XHSBody      string  `json:"xhsBody"`
+	XHSTags      string  `json:"xhsTags"`
+	VideoPath    string  `json:"videoPath"`
+	ThumbPath    string  `json:"thumbPath"`
+	SubtitlePath string  `json:"subtitlePath"`
+	DurationSec  float64 `json:"durationSec"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
+	Aspect       string  `json:"aspect"`
+	Status       string  `json:"status"`
+	ErrorMsg     string  `json:"errorMsg"`
+	CreatedAt    string  `json:"createdAt"`
+}
+
+type PostRecord struct {
+	ID              string `json:"id"`
+	Topic           string `json:"topic"`
+	SkillID         string `json:"skillID"`
+	Platform        string `json:"platform"`
+	Title           string `json:"title"`
+	TitleCandidates string `json:"titleCandidates"`
+	Body            string `json:"body"`
+	TagsJSON        string `json:"tagsJSON"`
+	SlidesJSON      string `json:"slidesJSON"`
+	ImagePathsJSON  string `json:"imagePathsJSON"`
+	CreatedAt       string `json:"createdAt"`
+}
+
+type AccountRecord struct {
+	ID            string `json:"id"`
+	Platform      string `json:"platform"` // douyin | xiaohongshu
+	Name          string `json:"name"`
+	CookiePath    string `json:"cookiePath"`
+	Status        string `json:"status"` // online | expired | pending | unknown
+	LastCheckedAt string `json:"lastCheckedAt"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+type PublishJob struct {
+	ID             string `json:"id"`
+	VideoID        string `json:"videoID"`
+	AccountID      string `json:"accountID"`
+	Platform       string `json:"platform"`
+	Mode           string `json:"mode"` // video | images
+	Title          string `json:"title"`
+	Body           string `json:"body"`
+	TagsJSON       string `json:"tagsJSON"`
+	CoverPath      string `json:"coverPath"`
+	ScheduledAt    string `json:"scheduledAt"`
+	Status         string `json:"status"` // pending | scheduled | running | success | failed | cancelled
+	LogText        string `json:"logText"`
+	ScreenshotPath string `json:"screenshotPath"`
+	ErrorMsg       string `json:"errorMsg"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
+type TemplateConfig struct {
+	TemplateMode     string  `json:"templateMode"` // stock_mix | web_anim | static_audio
+	AnimStyle        string  `json:"animStyle"`
+	AnimSkillID      string  `json:"animSkillID"`
+	CustomHTML       string  `json:"customHTML"`
+	StaticStyle      string  `json:"staticStyle"`
+	Transition       string  `json:"transition"`
+	Aspect           string  `json:"aspect"`
+	Voice            string  `json:"voice"`
+	Rate             string  `json:"rate"`
+	AutoTrimSilence  bool    `json:"autoTrimSilence"`
+	BGMVolume        float64 `json:"bgmVolume"`
+	SubtitleEnabled  bool    `json:"subtitleEnabled"`
+	SubtitleSize     int     `json:"subtitleSize"`
+	SubtitleColor    string  `json:"subtitleColor"`
+	SubtitleSafeZone string  `json:"subtitleSafeZone"`
+	ScriptStyle      string  `json:"scriptStyle"`
+	TargetDuration   int     `json:"targetDuration"`
+}
+
+type VideoTemplate struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Category    string         `json:"category"`
+	Description string         `json:"description"`
+	AccentColor string         `json:"accentColor"`
+	IsBuiltin   bool           `json:"isBuiltin"`
+	Config      TemplateConfig `json:"config"`
+	CreatedAt   string         `json:"createdAt"`
+	UpdatedAt   string         `json:"updatedAt"`
+}
+
+// LLMModel describes a user-managed OpenAI-compatible chat/reasoning model.
+type LLMModel struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Provider  string `json:"provider"`
+	BaseURL   string `json:"baseURL"`
+	APIKey    string `json:"apiKey"`
+	Model     string `json:"model"`
+	Enabled   bool   `json:"enabled"`
+	IsDefault bool   `json:"isDefault"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// MediaModel describes a user-managed AI image or AI video generation endpoint.
+type MediaModel struct {
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Kind                string `json:"kind"`     // image | video
+	Vendor              string `json:"vendor"`   // siliconflow | openai | kling | volcengine | dashscope | minimax | grsai | custom
+	Enabled             bool   `json:"enabled"`
+	IsDefault           bool   `json:"isDefault"`
+	ExecMode            string `json:"execMode"` // sync | async_poll | async_callback
+	SubmitURL           string `json:"submitURL"`
+	SubmitMethod        string `json:"submitMethod"` // POST
+	APIKey              string `json:"apiKey"`
+	HeadersJSON         string `json:"headersJSON"`
+	StatusURLTemplate   string `json:"statusURLTemplate"`  // e.g. https://.../tasks/{{task_id}}
+	StatusMethod        string `json:"statusMethod"`       // GET | POST
+	StatusBodyTemplate  string `json:"statusBodyTemplate"` // e.g. {"requestId":"{{task_id}}"}
+	PollIntervalSec     int    `json:"pollIntervalSec"`
+	PollTimeoutSec      int    `json:"pollTimeoutSec"`
+	CallbackURL         string `json:"callbackURL"`
+	DefaultSize         string `json:"defaultSize"` // mobile-first, e.g. 1080x1920 / 768x1024
+	DefaultDurationSec  int    `json:"defaultDurationSec"`
+	MinDurationSec      int    `json:"minDurationSec"`
+	MaxDurationSec      int    `json:"maxDurationSec"`
+	RequestTemplateJSON string `json:"requestTemplateJSON"`
+	ResponseMappingJSON string `json:"responseMappingJSON"`
+	UseLLMAgent         bool   `json:"useLLMAgent"`
+	AgentLLMModelID     string `json:"agentLLMModelID"` // optional LLMModel.ID driving payload assembly
+	CreatedAt           string `json:"createdAt"`
+	UpdatedAt           string `json:"updatedAt"`
+}
+
+// AIGenMessage stores a single AI image/video chat generation request and result.
+type AIGenMessage struct {
+	ID            string `json:"id"`
+	Mode          string `json:"mode"` // image | video
+	ModelID       string `json:"modelID"`
+	ModelName     string `json:"modelName"`
+	Prompt        string `json:"prompt"`
+	Size          string `json:"size"`
+	DurationSec   int    `json:"durationSec"`
+	FirstLastMode bool   `json:"firstLastMode"`
+	InputRefsJSON string `json:"inputRefsJSON"` // JSON array of {kind,name,path,order}
+	Status        string `json:"status"`        // running | succeeded | failed
+	OutputPath    string `json:"outputPath"`
+	TaskID        string `json:"taskID"`
+	AssembledJSON string `json:"assembledJSON"`
+	UsedAgent     bool   `json:"usedAgent"`
+	ElapsedMs     int64  `json:"elapsedMs"`
+	ErrorMsg      string `json:"errorMsg"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+// ResolveAutoDownloadDir returns configured auto-download directory or <dataDir>/ai_gallery.
+func ResolveAutoDownloadDir(dataDir, configured string) string {
+	if dir := strings.TrimSpace(configured); dir != "" {
+		return dir
+	}
+	return filepath.Join(dataDir, "ai_gallery")
+}
+
+type Store struct {
+	db      *sql.DB
+	dataDir string
+}
+
+func ResolveDataDir() (string, error) {
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		base := filepath.Base(exeDir)
+		if base != "go-build" {
+			candidate := filepath.Join(exeDir, "data")
+			if err := os.MkdirAll(candidate, 0o755); err == nil {
+				return candidate, nil
+			}
+		}
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		cwd, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			return "", fmt.Errorf("resolve data dir: %w", err)
+		}
+		return filepath.Join(cwd, "data"), nil
+	}
+	return filepath.Join(cfgDir, "MochiClip", "data"), nil
+}
+
+func Open(dataDir string) (*Store, error) {
+	subDirs := []string{
+		"db",
+		filepath.Join("cache", "stock"),
+		filepath.Join("cache", "refs"),
+		"work",
+		"outputs",
+		"ai_gallery",
+		"posts",
+		"profiles",
+		"screenshots",
+		"cookies",
+	}
+	for _, sub := range subDirs {
+		if err := os.MkdirAll(filepath.Join(dataDir, sub), 0o755); err != nil {
+			return nil, fmt.Errorf("create data subdir %s: %w", sub, err)
+		}
+	}
+
+	dbPath := filepath.Join(dataDir, "db", "mochiclip.db")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+
+	s := &Store{db: db, dataDir: dataDir}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) DataDir() string {
+	return s.dataDir
+}
+
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	schema := `
+CREATE TABLE IF NOT EXISTS settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS videos (
+	id TEXT PRIMARY KEY,
+	topic TEXT NOT NULL,
+	script TEXT NOT NULL DEFAULT '',
+	scenes_json TEXT NOT NULL DEFAULT '[]',
+	douyin_title TEXT NOT NULL DEFAULT '',
+	douyin_tags TEXT NOT NULL DEFAULT '[]',
+	xhs_title TEXT NOT NULL DEFAULT '',
+	xhs_body TEXT NOT NULL DEFAULT '',
+	xhs_tags TEXT NOT NULL DEFAULT '[]',
+	video_path TEXT NOT NULL DEFAULT '',
+	thumb_path TEXT NOT NULL DEFAULT '',
+	subtitle_path TEXT NOT NULL DEFAULT '',
+	duration_sec REAL NOT NULL DEFAULT 0,
+	width INTEGER NOT NULL DEFAULT 1080,
+	height INTEGER NOT NULL DEFAULT 1920,
+	aspect TEXT NOT NULL DEFAULT '9:16',
+	status TEXT NOT NULL DEFAULT 'ready',
+	error_msg TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS posts (
+	id TEXT PRIMARY KEY,
+	topic TEXT NOT NULL,
+	skill_id TEXT NOT NULL DEFAULT '',
+	platform TEXT NOT NULL DEFAULT 'xiaohongshu',
+	title TEXT NOT NULL DEFAULT '',
+	title_candidates TEXT NOT NULL DEFAULT '[]',
+	body TEXT NOT NULL DEFAULT '',
+	tags_json TEXT NOT NULL DEFAULT '[]',
+	slides_json TEXT NOT NULL DEFAULT '[]',
+	image_paths_json TEXT NOT NULL DEFAULT '[]',
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS accounts (
+	id TEXT PRIMARY KEY,
+	platform TEXT NOT NULL,
+	name TEXT NOT NULL,
+	cookie_path TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'unknown',
+	last_checked_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_jobs (
+	id TEXT PRIMARY KEY,
+	video_id TEXT NOT NULL,
+	account_id TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	mode TEXT NOT NULL DEFAULT 'video',
+	title TEXT NOT NULL DEFAULT '',
+	body TEXT NOT NULL DEFAULT '',
+	tags_json TEXT NOT NULL DEFAULT '[]',
+	cover_path TEXT NOT NULL DEFAULT '',
+	scheduled_at TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	log_text TEXT NOT NULL DEFAULT '',
+	screenshot_path TEXT NOT NULL DEFAULT '',
+	error_msg TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS templates (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	category TEXT NOT NULL DEFAULT '通用',
+	description TEXT NOT NULL DEFAULT '',
+	accent_color TEXT NOT NULL DEFAULT '#2563EB',
+	is_builtin INTEGER NOT NULL DEFAULT 0,
+	config_json TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS llm_models (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	provider TEXT NOT NULL DEFAULT 'custom',
+	base_url TEXT NOT NULL DEFAULT '',
+	api_key TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	is_default INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_models (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	vendor TEXT NOT NULL DEFAULT 'custom',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	is_default INTEGER NOT NULL DEFAULT 0,
+	exec_mode TEXT NOT NULL DEFAULT 'sync',
+	submit_url TEXT NOT NULL DEFAULT '',
+	submit_method TEXT NOT NULL DEFAULT 'POST',
+	api_key TEXT NOT NULL DEFAULT '',
+	headers_json TEXT NOT NULL DEFAULT '{}',
+	status_url_template TEXT NOT NULL DEFAULT '',
+	status_method TEXT NOT NULL DEFAULT 'GET',
+	status_body_template TEXT NOT NULL DEFAULT '',
+	poll_interval_sec INTEGER NOT NULL DEFAULT 4,
+	poll_timeout_sec INTEGER NOT NULL DEFAULT 240,
+	callback_url TEXT NOT NULL DEFAULT '',
+	default_size TEXT NOT NULL DEFAULT '1080x1920',
+	default_duration_sec INTEGER NOT NULL DEFAULT 5,
+	min_duration_sec INTEGER NOT NULL DEFAULT 0,
+	max_duration_sec INTEGER NOT NULL DEFAULT 0,
+	request_template_json TEXT NOT NULL DEFAULT '{}',
+	response_mapping_json TEXT NOT NULL DEFAULT '{}',
+	use_llm_agent INTEGER NOT NULL DEFAULT 1,
+	agent_llm_model_id TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_gen_messages (
+	id TEXT PRIMARY KEY,
+	mode TEXT NOT NULL DEFAULT 'image',
+	model_id TEXT NOT NULL DEFAULT '',
+	model_name TEXT NOT NULL DEFAULT '',
+	prompt TEXT NOT NULL DEFAULT '',
+	size TEXT NOT NULL DEFAULT '',
+	duration_sec INTEGER NOT NULL DEFAULT 0,
+	first_last_mode INTEGER NOT NULL DEFAULT 0,
+	input_refs_json TEXT NOT NULL DEFAULT '[]',
+	status TEXT NOT NULL DEFAULT 'running',
+	output_path TEXT NOT NULL DEFAULT '',
+	task_id TEXT NOT NULL DEFAULT '',
+	assembled_json TEXT NOT NULL DEFAULT '{}',
+	used_agent INTEGER NOT NULL DEFAULT 0,
+	elapsed_ms INTEGER NOT NULL DEFAULT 0,
+	error_msg TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+`
+	if _, err := s.db.Exec(schema); err != nil {
+		return fmt.Errorf("migrate sqlite: %w", err)
+	}
+	if err := s.ensureMediaModelColumn("agent_llm_model_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureMediaModelColumn("min_duration_sec", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.ensureMediaModelColumn("max_duration_sec", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.seedDefaultTemplates(); err != nil {
+		return err
+	}
+	if err := s.seedDefaultLLMModels(); err != nil {
+		return err
+	}
+	if err := s.seedDefaultMediaModels(); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`UPDATE media_models SET min_duration_sec = 2, max_duration_sec = 45 WHERE (id LIKE '%happywan%' OR vendor = 'grsai') AND kind = 'video' AND max_duration_sec = 0`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE media_models SET min_duration_sec = 2, max_duration_sec = 15 WHERE kind = 'video' AND max_duration_sec = 0`)
+	return err
+}
+
+func (s *Store) seedDefaultTemplates() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM templates`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	now := time.Now().Format(time.RFC3339)
+	defaults := []VideoTemplate{
+		{
+			ID: "tpl-hot-drygoods", Name: "爆款干货语义混剪", Category: "素材混剪",
+			Description: "Pexels/Pixabay 按分镜精准配画 + 淡入淡出转场 + 晓晓亲和女声 + 抖音安全区字幕",
+			AccentColor: "#2563EB", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+			Config: TemplateConfig{
+				TemplateMode: "stock_mix", Transition: "fade", Aspect: "9:16",
+				Voice: "zh-CN-XiaoxiaoNeural", Rate: "+5%", AutoTrimSilence: true,
+				BGMVolume: 0.14, SubtitleEnabled: true, SubtitleSize: 64, SubtitleColor: "#FFFFFF",
+				SubtitleSafeZone: "douyin", ScriptStyle: "口播干货", TargetDuration: 45,
+			},
+		},
+		{
+			ID: "tpl-manim-explainer", Name: "3B1B 科普白板动画", Category: "网页动画",
+			Description: "深蓝数学黑板风 + 渐显坐标绘线与步骤节点 + 云扬专业播报",
+			AccentColor: "#0EA5E9", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+			Config: TemplateConfig{
+				TemplateMode: "web_anim", AnimStyle: "manim_board", AnimSkillID: "manim-explainer-board",
+				Aspect: "9:16", Voice: "zh-CN-YunyangNeural", Rate: "+0%", AutoTrimSilence: true,
+				BGMVolume: 0.10, SubtitleEnabled: true, SubtitleSize: 60, SubtitleColor: "#FFE066",
+				SubtitleSafeZone: "douyin", ScriptStyle: "热门科普", TargetDuration: 45,
+			},
+		},
+		{
+			ID: "tpl-pixel-story", Name: "复古像素夜景故事", Category: "网页动画",
+			Description: "8-bit 霓虹星空与闪烁大楼 + 云希少年叙事 + 温柔治愈故事节奏",
+			AccentColor: "#8B5CF6", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+			Config: TemplateConfig{
+				TemplateMode: "web_anim", AnimStyle: "pixel_city", AnimSkillID: "pixel-arcade-story",
+				Aspect: "9:16", Voice: "zh-CN-YunxiNeural", Rate: "-5%", AutoTrimSilence: false,
+				BGMVolume: 0.16, SubtitleEnabled: true, SubtitleSize: 62, SubtitleColor: "#FFFFFF",
+				SubtitleSafeZone: "xiaohongshu", ScriptStyle: "故事叙事", TargetDuration: 45,
+			},
+		},
+		{
+			ID: "tpl-orbital-quote", Name: "算法星轨哲思语录", Category: "网页动画",
+			Description: "星轨流场粒子尾迹 + 极简居中语录 + 慢速治愈女声",
+			AccentColor: "#F59E0B", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+			Config: TemplateConfig{
+				TemplateMode: "web_anim", AnimStyle: "orbital_flow", AnimSkillID: "algorithmic-flow-art",
+				Aspect: "9:16", Voice: "zh-CN-XiaoxiaoNeural", Rate: "-10%", AutoTrimSilence: false,
+				BGMVolume: 0.18, SubtitleEnabled: true, SubtitleSize: 62, SubtitleColor: "#FFFFFF",
+				SubtitleSafeZone: "xiaohongshu", ScriptStyle: "故事叙事", TargetDuration: 30,
+			},
+		},
+		{
+			ID: "tpl-kinetic-punch", Name: "高冲击动态大字金句", Category: "网页动画",
+			Description: "杂志级黑底大字节奏卡点 + 云健激昂解说 + 利落强钩子开场",
+			AccentColor: "#EF4444", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+			Config: TemplateConfig{
+				TemplateMode: "web_anim", AnimStyle: "kinetic_type", AnimSkillID: "kinetic-editorial-type",
+				Aspect: "9:16", Voice: "zh-CN-YunjianNeural", Rate: "+10%", AutoTrimSilence: true,
+				BGMVolume: 0.14, SubtitleEnabled: false, SubtitleSize: 64, SubtitleColor: "#FFFFFF",
+				SubtitleSafeZone: "douyin", ScriptStyle: "口播干货", TargetDuration: 30,
+			},
+		},
+		{
+			ID: "tpl-vinyl-radio", Name: "极简黑胶声波电台", Category: "音频配图",
+			Description: "随机审美背景图 + 毛玻璃唱片 + 实时 FFmpeg 音频声波 + 自动人声闪避",
+			AccentColor: "#16A34A", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+			Config: TemplateConfig{
+				TemplateMode: "static_audio", StaticStyle: "vinyl_wave", Aspect: "9:16",
+				Voice: "en-US-EmmaMultilingualNeural", Rate: "-5%", AutoTrimSilence: true,
+				BGMVolume: 0.18, SubtitleEnabled: true, SubtitleSize: 58, SubtitleColor: "#FFFFFF",
+				SubtitleSafeZone: "xiaohongshu", ScriptStyle: "种草安利", TargetDuration: 45,
+			},
+		},
+	}
+	for _, t := range defaults {
+		if err := s.UpsertTemplate(t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Templates
+
+func (s *Store) UpsertTemplate(t VideoTemplate) error {
+	now := time.Now().Format(time.RFC3339)
+	if t.CreatedAt == "" {
+		t.CreatedAt = now
+	}
+	t.UpdatedAt = now
+	if t.Category == "" {
+		t.Category = "通用"
+	}
+	if t.AccentColor == "" {
+		t.AccentColor = "#2563EB"
+	}
+	cfgBytes, err := json.Marshal(t.Config)
+	if err != nil {
+		return err
+	}
+	builtin := 0
+	if t.IsBuiltin {
+		builtin = 1
+	}
+	_, err = s.db.Exec(`INSERT INTO templates (
+		id, name, category, description, accent_color, is_builtin, config_json, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		category = excluded.category,
+		description = excluded.description,
+		accent_color = excluded.accent_color,
+		config_json = excluded.config_json,
+		updated_at = excluded.updated_at`,
+		t.ID, t.Name, t.Category, t.Description, t.AccentColor, builtin, string(cfgBytes), t.CreatedAt, t.UpdatedAt)
+	return err
+}
+
+func (s *Store) ListTemplates() ([]VideoTemplate, error) {
+	rows, err := s.db.Query(`SELECT id, name, category, description, accent_color, is_builtin, config_json, created_at, updated_at
+		FROM templates ORDER BY is_builtin DESC, updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VideoTemplate
+	for rows.Next() {
+		var t VideoTemplate
+		var builtin int
+		var cfgJSON string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Category, &t.Description, &t.AccentColor, &builtin, &cfgJSON, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		t.IsBuiltin = builtin == 1
+		_ = json.Unmarshal([]byte(cfgJSON), &t.Config)
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetTemplate(id string) (*VideoTemplate, error) {
+	var t VideoTemplate
+	var builtin int
+	var cfgJSON string
+	err := s.db.QueryRow(`SELECT id, name, category, description, accent_color, is_builtin, config_json, created_at, updated_at
+		FROM templates WHERE id = ?`, id).Scan(
+		&t.ID, &t.Name, &t.Category, &t.Description, &t.AccentColor, &builtin, &cfgJSON, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	t.IsBuiltin = builtin == 1
+	_ = json.Unmarshal([]byte(cfgJSON), &t.Config)
+	return &t, nil
+}
+
+func (s *Store) DeleteTemplate(id string) error {
+	_, err := s.db.Exec(`DELETE FROM templates WHERE id = ?`, id)
+	return err
+}
+
+// LLM Models (multi-model chat/reasoning registry)
+
+func (s *Store) ensureMediaModelColumn(colName, colDef string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(media_models)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil && name == colName {
+			return nil
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`ALTER TABLE media_models ADD COLUMN %s %s`, colName, colDef))
+	return err
+}
+
+func (s *Store) seedDefaultLLMModels() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM llm_models`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	cfg, _ := s.GetSettings()
+	now := time.Now().Format(time.RFC3339)
+	if strings.TrimSpace(cfg.LLMBaseURL) != "" && strings.TrimSpace(cfg.LLMModel) != "" {
+		return s.UpsertLLMModel(LLMModel{
+			ID: "llm-default", Name: cfg.LLMModel, Provider: cfg.LLMProvider,
+			BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel,
+			Enabled: true, IsDefault: true, CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	return nil
+}
+
+func (s *Store) UpsertLLMModel(m LLMModel) error {
+	now := time.Now().Format(time.RFC3339)
+	if m.CreatedAt == "" {
+		m.CreatedAt = now
+	}
+	m.UpdatedAt = now
+	if m.Provider == "" {
+		m.Provider = "custom"
+	}
+	if m.IsDefault {
+		_, _ = s.db.Exec(`UPDATE llm_models SET is_default = 0 WHERE id != ?`, m.ID)
+	}
+	enabled, isDefault := 0, 0
+	if m.Enabled {
+		enabled = 1
+	}
+	if m.IsDefault {
+		isDefault = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO llm_models (
+		id, name, provider, base_url, api_key, model, enabled, is_default, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		provider = excluded.provider,
+		base_url = excluded.base_url,
+		api_key = excluded.api_key,
+		model = excluded.model,
+		enabled = excluded.enabled,
+		is_default = excluded.is_default,
+		updated_at = excluded.updated_at`,
+		m.ID, m.Name, m.Provider, m.BaseURL, m.APIKey, m.Model, enabled, isDefault, m.CreatedAt, m.UpdatedAt,
+	)
+	if err != nil {
+		return err
+	}
+	if m.IsDefault {
+		if cfg, gErr := s.GetSettings(); gErr == nil {
+			cfg.LLMProvider = m.Provider
+			cfg.LLMBaseURL = m.BaseURL
+			cfg.LLMAPIKey = m.APIKey
+			cfg.LLMModel = m.Model
+			_ = s.SaveSettings(cfg)
+		}
+	}
+	return nil
+}
+
+func (s *Store) ListLLMModels() ([]LLMModel, error) {
+	rows, err := s.db.Query(`SELECT id, name, provider, base_url, api_key, model, enabled, is_default, created_at, updated_at
+		FROM llm_models ORDER BY is_default DESC, created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LLMModel
+	for rows.Next() {
+		var m LLMModel
+		var enabled, isDefault int
+		if err := rows.Scan(&m.ID, &m.Name, &m.Provider, &m.BaseURL, &m.APIKey, &m.Model, &enabled, &isDefault, &m.CreatedAt, &m.UpdatedAt); err != nil {
+			return nil, err
+		}
+		m.Enabled = enabled == 1
+		m.IsDefault = isDefault == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetLLMModel(id string) (*LLMModel, error) {
+	var m LLMModel
+	var enabled, isDefault int
+	err := s.db.QueryRow(`SELECT id, name, provider, base_url, api_key, model, enabled, is_default, created_at, updated_at
+		FROM llm_models WHERE id = ?`, id).Scan(
+		&m.ID, &m.Name, &m.Provider, &m.BaseURL, &m.APIKey, &m.Model, &enabled, &isDefault, &m.CreatedAt, &m.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	m.Enabled = enabled == 1
+	m.IsDefault = isDefault == 1
+	return &m, nil
+}
+
+func (s *Store) GetDefaultLLMModel() (*LLMModel, error) {
+	list, err := s.ListLLMModels()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].Enabled && list[i].IsDefault {
+			return &list[i], nil
+		}
+	}
+	for i := range list {
+		if list[i].Enabled {
+			return &list[i], nil
+		}
+	}
+	if len(list) > 0 {
+		return &list[0], nil
+	}
+	return nil, sql.ErrNoRows
+}
+
+func (s *Store) SetDefaultLLMModel(id string) error {
+	m, err := s.GetLLMModel(id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`UPDATE llm_models SET is_default = 0`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`UPDATE llm_models SET is_default = 1, enabled = 1 WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if cfg, gErr := s.GetSettings(); gErr == nil {
+		cfg.LLMProvider = m.Provider
+		cfg.LLMBaseURL = m.BaseURL
+		cfg.LLMAPIKey = m.APIKey
+		cfg.LLMModel = m.Model
+		_ = s.SaveSettings(cfg)
+	}
+	return nil
+}
+
+func (s *Store) DeleteLLMModel(id string) error {
+	_, err := s.db.Exec(`DELETE FROM llm_models WHERE id = ?`, id)
+	return err
+}
+
+// Media Models (AI Image & AI Video multi-model registry)
+
+func (s *Store) seedDefaultMediaModels() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM media_models`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	now := time.Now().Format(time.RFC3339)
+	defaults := []MediaModel{
+		{
+			ID: "img-siliconflow-flux", Name: "SiliconFlow · FLUX.1-schnell", Kind: "image", Vendor: "siliconflow",
+			Enabled: true, IsDefault: true, ExecMode: "sync",
+			SubmitURL: "https://api.siliconflow.cn/v1/images/generations", SubmitMethod: "POST",
+			HeadersJSON: "{}", PollIntervalSec: 3, PollTimeoutSec: 120,
+			DefaultSize: "768x1024", DefaultDurationSec: 0, UseLLMAgent: true,
+			RequestTemplateJSON: "{\n  \"model\": \"black-forest-labs/FLUX.1-schnell\",\n  \"prompt\": \"{{prompt}}\",\n  \"image_size\": \"{{size}}\",\n  \"num_inference_steps\": 4\n}",
+			ResponseMappingJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "img-openai-gpt", Name: "OpenAI · gpt-image-1", Kind: "image", Vendor: "openai",
+			Enabled: true, IsDefault: false, ExecMode: "sync",
+			SubmitURL: "https://api.openai.com/v1/images/generations", SubmitMethod: "POST",
+			HeadersJSON: "{}", PollIntervalSec: 3, PollTimeoutSec: 120,
+			DefaultSize: "1024x1536", DefaultDurationSec: 0, UseLLMAgent: true,
+			RequestTemplateJSON: "{\n  \"model\": \"gpt-image-1\",\n  \"prompt\": \"{{prompt}}\",\n  \"size\": \"{{size}}\",\n  \"n\": 1\n}",
+			ResponseMappingJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "img-dashscope-wanx", Name: "通义万相 · wanx2.1 (异步轮询)", Kind: "image", Vendor: "dashscope",
+			Enabled: true, IsDefault: false, ExecMode: "async_poll",
+			SubmitURL: "https://dashscope.aliyuncs.com/api/v1/services/aigc/text2image/image-synthesis", SubmitMethod: "POST",
+			HeadersJSON: "{\n  \"X-DashScope-Async\": \"enable\"\n}",
+			StatusURLTemplate: "https://dashscope.aliyuncs.com/api/v1/tasks/{{task_id}}", StatusMethod: "GET",
+			PollIntervalSec: 3, PollTimeoutSec: 180,
+			DefaultSize: "768x1024", DefaultDurationSec: 0, UseLLMAgent: true,
+			RequestTemplateJSON: "{\n  \"model\": \"wanx2.1-t2i-turbo\",\n  \"input\": {\n    \"prompt\": \"{{prompt}}\"\n  },\n  \"parameters\": {\n    \"size\": \"{{width}}*{{height}}\",\n    \"n\": 1\n  }\n}",
+			ResponseMappingJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "vid-siliconflow-wan", Name: "SiliconFlow · Wan2.1 (轮询)", Kind: "video", Vendor: "siliconflow",
+			Enabled: true, IsDefault: true, ExecMode: "async_poll",
+			SubmitURL: "https://api.siliconflow.cn/v1/video/submit", SubmitMethod: "POST",
+			HeadersJSON: "{}",
+			StatusURLTemplate: "https://api.siliconflow.cn/v1/video/status", StatusMethod: "POST",
+			StatusBodyTemplate: `{"requestId":"{{task_id}}"}`,
+			PollIntervalSec: 5, PollTimeoutSec: 300,
+			DefaultSize: "720x1280", DefaultDurationSec: 5, MinDurationSec: 5, MaxDurationSec: 5, UseLLMAgent: true,
+			RequestTemplateJSON: "{\n  \"model\": \"Wan-AI/Wan2.1-T2V-14B\",\n  \"prompt\": \"{{prompt}}\",\n  \"image_size\": \"{{size}}\"\n}",
+			ResponseMappingJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "vid-kling-async", Name: "可灵 Kling · 文生视频 (轮询/回调)", Kind: "video", Vendor: "kling",
+			Enabled: true, IsDefault: false, ExecMode: "async_poll",
+			SubmitURL: "https://api.klingai.com/v1/videos/text2video", SubmitMethod: "POST",
+			HeadersJSON: "{}",
+			StatusURLTemplate: "https://api.klingai.com/v1/videos/text2video/{{task_id}}", StatusMethod: "GET",
+			PollIntervalSec: 5, PollTimeoutSec: 360,
+			DefaultSize: "1080x1920", DefaultDurationSec: 5, MinDurationSec: 5, MaxDurationSec: 10, UseLLMAgent: true,
+			RequestTemplateJSON: "{\n  \"model_name\": \"kling-v1-6\",\n  \"prompt\": \"{{prompt}}\",\n  \"aspect_ratio\": \"{{aspect_ratio}}\",\n  \"duration\": \"{{duration}}\",\n  \"mode\": \"std\",\n  \"callback_url\": \"{{callback_url}}\"\n}",
+			ResponseMappingJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "vid-seedance-callback", Name: "豆包 Seedance · 方舟视频 (回调+轮询)", Kind: "video", Vendor: "volcengine",
+			Enabled: true, IsDefault: false, ExecMode: "async_callback",
+			SubmitURL: "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks", SubmitMethod: "POST",
+			HeadersJSON: "{}",
+			StatusURLTemplate: "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/{{task_id}}", StatusMethod: "GET",
+			PollIntervalSec: 4, PollTimeoutSec: 300,
+			DefaultSize: "1080x1920", DefaultDurationSec: 5, MinDurationSec: 4, MaxDurationSec: 12, UseLLMAgent: true,
+			RequestTemplateJSON: "{\n  \"model\": \"doubao-seedance-1-0-lite-t2v-250428\",\n  \"content\": [\n    {\n      \"type\": \"text\",\n      \"text\": \"{{prompt}}\"\n    }\n  ],\n  \"ratio\": \"{{aspect_ratio}}\",\n  \"duration\": {{duration}},\n  \"callback_url\": \"{{callback_url}}\"\n}",
+			ResponseMappingJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		},
+	}
+	for _, m := range defaults {
+		if err := s.UpsertMediaModel(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func scanMediaModel(scan func(dest ...any) error) (MediaModel, error) {
+	var m MediaModel
+	var enabled, isDefault, useAgent int
+	err := scan(
+		&m.ID, &m.Name, &m.Kind, &m.Vendor, &enabled, &isDefault, &m.ExecMode,
+		&m.SubmitURL, &m.SubmitMethod, &m.APIKey, &m.HeadersJSON,
+		&m.StatusURLTemplate, &m.StatusMethod, &m.StatusBodyTemplate,
+		&m.PollIntervalSec, &m.PollTimeoutSec, &m.CallbackURL,
+		&m.DefaultSize, &m.DefaultDurationSec, &m.MinDurationSec, &m.MaxDurationSec,
+		&m.RequestTemplateJSON, &m.ResponseMappingJSON, &useAgent, &m.AgentLLMModelID,
+		&m.CreatedAt, &m.UpdatedAt,
+	)
+	if err != nil {
+		return m, err
+	}
+	m.Enabled = enabled == 1
+	m.IsDefault = isDefault == 1
+	m.UseLLMAgent = useAgent == 1
+	return m, nil
+}
+
+func (s *Store) UpsertMediaModel(m MediaModel) error {
+	now := time.Now().Format(time.RFC3339)
+	if m.CreatedAt == "" {
+		m.CreatedAt = now
+	}
+	m.UpdatedAt = now
+	if m.Kind != "video" {
+		m.Kind = "image"
+	}
+	if m.Vendor == "" {
+		m.Vendor = "custom"
+	}
+	if m.ExecMode == "" {
+		m.ExecMode = "sync"
+	}
+	if m.SubmitMethod == "" {
+		m.SubmitMethod = "POST"
+	}
+	if m.StatusMethod == "" {
+		m.StatusMethod = "GET"
+	}
+	if m.HeadersJSON == "" {
+		m.HeadersJSON = "{}"
+	}
+	if m.RequestTemplateJSON == "" {
+		m.RequestTemplateJSON = "{}"
+	}
+	if m.ResponseMappingJSON == "" {
+		m.ResponseMappingJSON = "{}"
+	}
+	if m.PollIntervalSec <= 0 {
+		m.PollIntervalSec = 4
+	}
+	if m.PollTimeoutSec <= 0 {
+		m.PollTimeoutSec = 240
+	}
+	if m.DefaultSize == "" {
+		if m.Kind == "video" {
+			m.DefaultSize = "720x1280"
+		} else {
+			m.DefaultSize = "768x1024"
+		}
+	}
+	if m.IsDefault {
+		_, _ = s.db.Exec(`UPDATE media_models SET is_default = 0 WHERE kind = ? AND id != ?`, m.Kind, m.ID)
+	}
+	enabled, isDefault, useAgent := 0, 0, 0
+	if m.Enabled {
+		enabled = 1
+	}
+	if m.IsDefault {
+		isDefault = 1
+	}
+	if m.UseLLMAgent {
+		useAgent = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO media_models (
+		id, name, kind, vendor, enabled, is_default, exec_mode,
+		submit_url, submit_method, api_key, headers_json,
+		status_url_template, status_method, status_body_template,
+		poll_interval_sec, poll_timeout_sec, callback_url,
+		default_size, default_duration_sec, min_duration_sec, max_duration_sec,
+		request_template_json, response_mapping_json, use_llm_agent, agent_llm_model_id,
+		created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		kind = excluded.kind,
+		vendor = excluded.vendor,
+		enabled = excluded.enabled,
+		is_default = excluded.is_default,
+		exec_mode = excluded.exec_mode,
+		submit_url = excluded.submit_url,
+		submit_method = excluded.submit_method,
+		api_key = excluded.api_key,
+		headers_json = excluded.headers_json,
+		status_url_template = excluded.status_url_template,
+		status_method = excluded.status_method,
+		status_body_template = excluded.status_body_template,
+		poll_interval_sec = excluded.poll_interval_sec,
+		poll_timeout_sec = excluded.poll_timeout_sec,
+		callback_url = excluded.callback_url,
+		default_size = excluded.default_size,
+		default_duration_sec = excluded.default_duration_sec,
+		min_duration_sec = excluded.min_duration_sec,
+		max_duration_sec = excluded.max_duration_sec,
+		request_template_json = excluded.request_template_json,
+		response_mapping_json = excluded.response_mapping_json,
+		use_llm_agent = excluded.use_llm_agent,
+		agent_llm_model_id = excluded.agent_llm_model_id,
+		updated_at = excluded.updated_at`,
+		m.ID, m.Name, m.Kind, m.Vendor, enabled, isDefault, m.ExecMode,
+		m.SubmitURL, m.SubmitMethod, m.APIKey, m.HeadersJSON,
+		m.StatusURLTemplate, m.StatusMethod, m.StatusBodyTemplate,
+		m.PollIntervalSec, m.PollTimeoutSec, m.CallbackURL,
+		m.DefaultSize, m.DefaultDurationSec, m.MinDurationSec, m.MaxDurationSec,
+		m.RequestTemplateJSON, m.ResponseMappingJSON, useAgent, m.AgentLLMModelID,
+		m.CreatedAt, m.UpdatedAt,
+	)
+	return err
+}
+
+const mediaModelCols = `id, name, kind, vendor, enabled, is_default, exec_mode,
+		submit_url, submit_method, api_key, headers_json,
+		status_url_template, status_method, status_body_template,
+		poll_interval_sec, poll_timeout_sec, callback_url,
+		default_size, default_duration_sec, min_duration_sec, max_duration_sec,
+		request_template_json, response_mapping_json, use_llm_agent, agent_llm_model_id,
+		created_at, updated_at`
+
+func (s *Store) ListMediaModels(kind string) ([]MediaModel, error) {
+	var rows *sql.Rows
+	var err error
+	if kind != "" {
+		rows, err = s.db.Query(`SELECT `+mediaModelCols+` FROM media_models WHERE kind = ? ORDER BY is_default DESC, created_at ASC`, kind)
+	} else {
+		rows, err = s.db.Query(`SELECT ` + mediaModelCols + ` FROM media_models ORDER BY kind ASC, is_default DESC, created_at ASC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaModel
+	for rows.Next() {
+		m, err := scanMediaModel(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetMediaModel(id string) (*MediaModel, error) {
+	row := s.db.QueryRow(`SELECT `+mediaModelCols+` FROM media_models WHERE id = ?`, id)
+	m, err := scanMediaModel(row.Scan)
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (s *Store) GetDefaultMediaModel(kind string) (*MediaModel, error) {
+	list, err := s.ListMediaModels(kind)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].Enabled && list[i].IsDefault {
+			return &list[i], nil
+		}
+	}
+	for i := range list {
+		if list[i].Enabled {
+			return &list[i], nil
+		}
+	}
+	if len(list) > 0 {
+		return &list[0], nil
+	}
+	return nil, sql.ErrNoRows
+}
+
+func (s *Store) SetDefaultMediaModel(id string) error {
+	m, err := s.GetMediaModel(id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`UPDATE media_models SET is_default = 0 WHERE kind = ?`, m.Kind); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE media_models SET is_default = 1, enabled = 1 WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) DeleteMediaModel(id string) error {
+	_, err := s.db.Exec(`DELETE FROM media_models WHERE id = ?`, id)
+	return err
+}
+
+// AI Generation Chat Messages
+
+func (s *Store) UpsertAIGenMessage(m AIGenMessage) error {
+	if m.CreatedAt == "" {
+		m.CreatedAt = time.Now().Format(time.RFC3339Nano)
+	}
+	if m.Mode != "video" {
+		m.Mode = "image"
+	}
+	if m.InputRefsJSON == "" {
+		m.InputRefsJSON = "[]"
+	}
+	if m.Status == "" {
+		m.Status = "running"
+	}
+	if m.AssembledJSON == "" {
+		m.AssembledJSON = "{}"
+	}
+	firstLast, usedAgent := 0, 0
+	if m.FirstLastMode {
+		firstLast = 1
+	}
+	if m.UsedAgent {
+		usedAgent = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO ai_gen_messages (
+		id, mode, model_id, model_name, prompt, size, duration_sec, first_last_mode,
+		input_refs_json, status, output_path, task_id, assembled_json, used_agent,
+		elapsed_ms, error_msg, created_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		mode = excluded.mode,
+		model_id = excluded.model_id,
+		model_name = excluded.model_name,
+		prompt = excluded.prompt,
+		size = excluded.size,
+		duration_sec = excluded.duration_sec,
+		first_last_mode = excluded.first_last_mode,
+		input_refs_json = excluded.input_refs_json,
+		status = excluded.status,
+		output_path = excluded.output_path,
+		task_id = excluded.task_id,
+		assembled_json = excluded.assembled_json,
+		used_agent = excluded.used_agent,
+		elapsed_ms = excluded.elapsed_ms,
+		error_msg = excluded.error_msg`,
+		m.ID, m.Mode, m.ModelID, m.ModelName, m.Prompt, m.Size, m.DurationSec, firstLast,
+		m.InputRefsJSON, m.Status, m.OutputPath, m.TaskID, m.AssembledJSON, usedAgent,
+		m.ElapsedMs, m.ErrorMsg, m.CreatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListAIGenMessages(limit int) ([]AIGenMessage, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`SELECT
+		id, mode, model_id, model_name, prompt, size, duration_sec, first_last_mode,
+		input_refs_json, status, output_path, task_id, assembled_json, used_agent,
+		elapsed_ms, error_msg, created_at
+		FROM (
+			SELECT rowid AS _rid, * FROM ai_gen_messages ORDER BY created_at DESC, rowid DESC LIMIT ?
+		) ORDER BY created_at ASC, _rid ASC`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AIGenMessage, 0)
+	for rows.Next() {
+		var m AIGenMessage
+		var firstLast, usedAgent int
+		if err := rows.Scan(
+			&m.ID, &m.Mode, &m.ModelID, &m.ModelName, &m.Prompt, &m.Size, &m.DurationSec, &firstLast,
+			&m.InputRefsJSON, &m.Status, &m.OutputPath, &m.TaskID, &m.AssembledJSON, &usedAgent,
+			&m.ElapsedMs, &m.ErrorMsg, &m.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		m.FirstLastMode = firstLast == 1
+		m.UsedAgent = usedAgent == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteAIGenMessage(id string) error {
+	_, err := s.db.Exec(`DELETE FROM ai_gen_messages WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) ClearAIGenMessages() error {
+	_, err := s.db.Exec(`DELETE FROM ai_gen_messages`)
+	return err
+}
+
+// Settings
+
+func (s *Store) GetSettings() (AppSettings, error) {
+	def := DefaultSettings()
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, settingsKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return def, nil
+	}
+	if err != nil {
+		return def, err
+	}
+	if err := json.Unmarshal([]byte(raw), &def); err != nil {
+		return DefaultSettings(), err
+	}
+	if def.MinDelaySec <= 0 {
+		def.MinDelaySec = 45
+	}
+	if def.MaxDelaySec < def.MinDelaySec {
+		def.MaxDelaySec = def.MinDelaySec
+	}
+	if def.DailyLimitPerAccount <= 0 {
+		def.DailyLimitPerAccount = 5
+	}
+	if def.DefaultAspect == "" {
+		def.DefaultAspect = "9:16"
+	}
+	if def.TTSProvider == "" {
+		def.TTSProvider = "edge"
+	}
+	if def.TTSVoice == "" {
+		def.TTSVoice = "zh-CN-XiaoxiaoNeural"
+	}
+	if def.EdgeChromiumVersion == "" {
+		def.EdgeChromiumVersion = "143.0.3650.75"
+	}
+	if def.ImageGenBaseURL == "" {
+		def.ImageGenBaseURL = "https://api.siliconflow.cn/v1"
+	}
+	if def.ImageGenModel == "" {
+		def.ImageGenModel = "black-forest-labs/FLUX.1-schnell"
+	}
+	if def.ImageGenSize == "" {
+		def.ImageGenSize = "768x1024"
+	}
+	if def.VideoGenBaseURL == "" {
+		def.VideoGenBaseURL = "https://api.siliconflow.cn/v1"
+	}
+	if def.VideoGenModel == "" {
+		def.VideoGenModel = "Wan-AI/Wan2.1-T2V-14B"
+	}
+	return def, nil
+}
+
+func (s *Store) SaveSettings(cfg AppSettings) error {
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, settingsKey, string(b))
+	return err
+}
+
+// Videos
+
+func (s *Store) UpsertVideo(v VideoRecord) error {
+	if v.CreatedAt == "" {
+		v.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	if v.ScenesJSON == "" {
+		v.ScenesJSON = "[]"
+	}
+	if v.DouyinTags == "" {
+		v.DouyinTags = "[]"
+	}
+	if v.XHSTags == "" {
+		v.XHSTags = "[]"
+	}
+	_, err := s.db.Exec(`INSERT INTO videos (
+		id, topic, script, scenes_json, douyin_title, douyin_tags,
+		xhs_title, xhs_body, xhs_tags, video_path, thumb_path, subtitle_path,
+		duration_sec, width, height, aspect, status, error_msg, created_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		topic = excluded.topic,
+		script = excluded.script,
+		scenes_json = excluded.scenes_json,
+		douyin_title = excluded.douyin_title,
+		douyin_tags = excluded.douyin_tags,
+		xhs_title = excluded.xhs_title,
+		xhs_body = excluded.xhs_body,
+		xhs_tags = excluded.xhs_tags,
+		video_path = excluded.video_path,
+		thumb_path = excluded.thumb_path,
+		subtitle_path = excluded.subtitle_path,
+		duration_sec = excluded.duration_sec,
+		width = excluded.width,
+		height = excluded.height,
+		aspect = excluded.aspect,
+		status = excluded.status,
+		error_msg = excluded.error_msg`,
+		v.ID, v.Topic, v.Script, v.ScenesJSON, v.DouyinTitle, v.DouyinTags,
+		v.XHSTitle, v.XHSBody, v.XHSTags, v.VideoPath, v.ThumbPath, v.SubtitlePath,
+		v.DurationSec, v.Width, v.Height, v.Aspect, v.Status, v.ErrorMsg, v.CreatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListVideos() ([]VideoRecord, error) {
+	rows, err := s.db.Query(`SELECT
+		id, topic, script, scenes_json, douyin_title, douyin_tags,
+		xhs_title, xhs_body, xhs_tags, video_path, thumb_path, subtitle_path,
+		duration_sec, width, height, aspect, status, error_msg, created_at
+		FROM videos ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []VideoRecord
+	for rows.Next() {
+		var v VideoRecord
+		if err := rows.Scan(
+			&v.ID, &v.Topic, &v.Script, &v.ScenesJSON, &v.DouyinTitle, &v.DouyinTags,
+			&v.XHSTitle, &v.XHSBody, &v.XHSTags, &v.VideoPath, &v.ThumbPath, &v.SubtitlePath,
+			&v.DurationSec, &v.Width, &v.Height, &v.Aspect, &v.Status, &v.ErrorMsg, &v.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetVideo(id string) (*VideoRecord, error) {
+	var v VideoRecord
+	err := s.db.QueryRow(`SELECT
+		id, topic, script, scenes_json, douyin_title, douyin_tags,
+		xhs_title, xhs_body, xhs_tags, video_path, thumb_path, subtitle_path,
+		duration_sec, width, height, aspect, status, error_msg, created_at
+		FROM videos WHERE id = ?`, id).Scan(
+		&v.ID, &v.Topic, &v.Script, &v.ScenesJSON, &v.DouyinTitle, &v.DouyinTags,
+		&v.XHSTitle, &v.XHSBody, &v.XHSTags, &v.VideoPath, &v.ThumbPath, &v.SubtitlePath,
+		&v.DurationSec, &v.Width, &v.Height, &v.Aspect, &v.Status, &v.ErrorMsg, &v.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+func (s *Store) UpdateVideoCopy(id, douyinTitle, douyinTags, xhsTitle, xhsBody, xhsTags string) error {
+	_, err := s.db.Exec(`UPDATE videos SET
+		douyin_title = ?, douyin_tags = ?, xhs_title = ?, xhs_body = ?, xhs_tags = ?
+		WHERE id = ?`,
+		douyinTitle, douyinTags, xhsTitle, xhsBody, xhsTags, id)
+	return err
+}
+
+func (s *Store) DeleteVideo(id string) error {
+	_, err := s.db.Exec(`DELETE FROM videos WHERE id = ?`, id)
+	return err
+}
+
+// Posts (Mode 3 图文帖子)
+
+func (s *Store) UpsertPost(p PostRecord) error {
+	if p.CreatedAt == "" {
+		p.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	if p.TitleCandidates == "" {
+		p.TitleCandidates = "[]"
+	}
+	if p.TagsJSON == "" {
+		p.TagsJSON = "[]"
+	}
+	if p.SlidesJSON == "" {
+		p.SlidesJSON = "[]"
+	}
+	if p.ImagePathsJSON == "" {
+		p.ImagePathsJSON = "[]"
+	}
+	_, err := s.db.Exec(`INSERT INTO posts (
+		id, topic, skill_id, platform, title, title_candidates, body, tags_json, slides_json, image_paths_json, created_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		topic = excluded.topic,
+		skill_id = excluded.skill_id,
+		platform = excluded.platform,
+		title = excluded.title,
+		title_candidates = excluded.title_candidates,
+		body = excluded.body,
+		tags_json = excluded.tags_json,
+		slides_json = excluded.slides_json,
+		image_paths_json = excluded.image_paths_json`,
+		p.ID, p.Topic, p.SkillID, p.Platform, p.Title, p.TitleCandidates, p.Body, p.TagsJSON, p.SlidesJSON, p.ImagePathsJSON, p.CreatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListPosts() ([]PostRecord, error) {
+	rows, err := s.db.Query(`SELECT id, topic, skill_id, platform, title, title_candidates, body, tags_json, slides_json, image_paths_json, created_at
+		FROM posts ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PostRecord
+	for rows.Next() {
+		var p PostRecord
+		if err := rows.Scan(&p.ID, &p.Topic, &p.SkillID, &p.Platform, &p.Title, &p.TitleCandidates, &p.Body, &p.TagsJSON, &p.SlidesJSON, &p.ImagePathsJSON, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetPost(id string) (*PostRecord, error) {
+	var p PostRecord
+	err := s.db.QueryRow(`SELECT id, topic, skill_id, platform, title, title_candidates, body, tags_json, slides_json, image_paths_json, created_at
+		FROM posts WHERE id = ?`, id).Scan(
+		&p.ID, &p.Topic, &p.SkillID, &p.Platform, &p.Title, &p.TitleCandidates, &p.Body, &p.TagsJSON, &p.SlidesJSON, &p.ImagePathsJSON, &p.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (s *Store) DeletePost(id string) error {
+	_, err := s.db.Exec(`DELETE FROM posts WHERE id = ?`, id)
+	return err
+}
+
+// Accounts
+
+func (s *Store) UpsertAccount(a AccountRecord) error {
+	if a.CreatedAt == "" {
+		a.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	_, err := s.db.Exec(`INSERT INTO accounts (id, platform, name, cookie_path, status, last_checked_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			platform = excluded.platform,
+			name = excluded.name,
+			cookie_path = excluded.cookie_path,
+			status = excluded.status,
+			last_checked_at = excluded.last_checked_at`,
+		a.ID, a.Platform, a.Name, a.CookiePath, a.Status, a.LastCheckedAt, a.CreatedAt)
+	return err
+}
+
+func (s *Store) ListAccounts() ([]AccountRecord, error) {
+	rows, err := s.db.Query(`SELECT id, platform, name, cookie_path, status, last_checked_at, created_at
+		FROM accounts ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []AccountRecord
+	for rows.Next() {
+		var a AccountRecord
+		if err := rows.Scan(&a.ID, &a.Platform, &a.Name, &a.CookiePath, &a.Status, &a.LastCheckedAt, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetAccount(id string) (*AccountRecord, error) {
+	var a AccountRecord
+	err := s.db.QueryRow(`SELECT id, platform, name, cookie_path, status, last_checked_at, created_at
+		FROM accounts WHERE id = ?`, id).Scan(
+		&a.ID, &a.Platform, &a.Name, &a.CookiePath, &a.Status, &a.LastCheckedAt, &a.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *Store) DeleteAccount(id string) error {
+	_, err := s.db.Exec(`DELETE FROM accounts WHERE id = ?`, id)
+	return err
+}
+
+// Publish jobs
+
+func (s *Store) UpsertPublishJob(j PublishJob) error {
+	now := time.Now().Format(time.RFC3339)
+	if j.CreatedAt == "" {
+		j.CreatedAt = now
+	}
+	j.UpdatedAt = now
+	if j.Mode == "" {
+		j.Mode = "video"
+	}
+	if j.TagsJSON == "" {
+		j.TagsJSON = "[]"
+	}
+	_, err := s.db.Exec(`INSERT INTO publish_jobs (
+		id, video_id, account_id, platform, mode, title, body, tags_json,
+		cover_path, scheduled_at, status, log_text, screenshot_path, error_msg, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		title = excluded.title,
+		body = excluded.body,
+		tags_json = excluded.tags_json,
+		cover_path = excluded.cover_path,
+		scheduled_at = excluded.scheduled_at,
+		status = excluded.status,
+		log_text = excluded.log_text,
+		screenshot_path = excluded.screenshot_path,
+		error_msg = excluded.error_msg,
+		updated_at = excluded.updated_at`,
+		j.ID, j.VideoID, j.AccountID, j.Platform, j.Mode, j.Title, j.Body, j.TagsJSON,
+		j.CoverPath, j.ScheduledAt, j.Status, j.LogText, j.ScreenshotPath, j.ErrorMsg, j.CreatedAt, j.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListPublishJobs() ([]PublishJob, error) {
+	rows, err := s.db.Query(`SELECT
+		id, video_id, account_id, platform, mode, title, body, tags_json,
+		cover_path, scheduled_at, status, log_text, screenshot_path, error_msg, created_at, updated_at
+		FROM publish_jobs ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PublishJob
+	for rows.Next() {
+		var j PublishJob
+		if err := rows.Scan(
+			&j.ID, &j.VideoID, &j.AccountID, &j.Platform, &j.Mode, &j.Title, &j.Body, &j.TagsJSON,
+			&j.CoverPath, &j.ScheduledAt, &j.Status, &j.LogText, &j.ScreenshotPath, &j.ErrorMsg, &j.CreatedAt, &j.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetPublishJob(id string) (*PublishJob, error) {
+	var j PublishJob
+	err := s.db.QueryRow(`SELECT
+		id, video_id, account_id, platform, mode, title, body, tags_json,
+		cover_path, scheduled_at, status, log_text, screenshot_path, error_msg, created_at, updated_at
+		FROM publish_jobs WHERE id = ?`, id).Scan(
+		&j.ID, &j.VideoID, &j.AccountID, &j.Platform, &j.Mode, &j.Title, &j.Body, &j.TagsJSON,
+		&j.CoverPath, &j.ScheduledAt, &j.Status, &j.LogText, &j.ScreenshotPath, &j.ErrorMsg, &j.CreatedAt, &j.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
+func (s *Store) CountTodaySuccessByAccount(accountID string, now time.Time) (int, error) {
+	dayPrefix := now.Format("2006-01-02")
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(1) FROM publish_jobs
+		WHERE account_id = ? AND status = 'success' AND updated_at LIKE ?`,
+		accountID, dayPrefix+"%").Scan(&count)
+	return count, err
+}
+
+func (s *Store) UpdatePublishJobStatus(id, status, logText, screenshotPath, errMsg string) error {
+	now := time.Now().Format(time.RFC3339)
+	_, err := s.db.Exec(`UPDATE publish_jobs SET
+		status = ?, log_text = ?, screenshot_path = ?, error_msg = ?, updated_at = ?
+		WHERE id = ?`,
+		status, logText, screenshotPath, errMsg, now, id)
+	return err
+}
