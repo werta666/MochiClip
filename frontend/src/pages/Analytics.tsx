@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   ArrowUpDown,
+  AudioLines,
   BarChart3,
   Brain,
-  ExternalLink,
+  Download,
   Eye,
   Flame,
+  FolderOpen,
   Heart,
   Loader2,
   MessageCircle,
@@ -37,6 +39,7 @@ import type {
 interface AnalyticsProps {
   onGoPublish: () => void
   onUseTopic: (topic: string) => void
+  onSendVideoToASR?: (filePath: string) => void
 }
 
 type MainTab = 'account' | 'hot'
@@ -103,7 +106,7 @@ function hotLabelStyle(label: string): string {
   return 'bg-[var(--accent-soft)] text-[var(--accent)]'
 }
 
-export function Analytics({ onGoPublish, onUseTopic }: AnalyticsProps) {
+export function Analytics({ onGoPublish, onUseTopic, onSendVideoToASR }: AnalyticsProps) {
   const [mainTab, setMainTab] = useState<MainTab>('account')
   const [platforms, setPlatforms] = useState<PlatformSpec[]>(FALLBACK_PLATFORMS)
   const [accounts, setAccounts] = useState<AccountRecord[]>([])
@@ -127,6 +130,27 @@ export function Analytics({ onGoPublish, onUseTopic }: AnalyticsProps) {
   const [selectedBoard, setSelectedBoard] = useState('全部')
   const [douhotLoggingIn, setDouhotLoggingIn] = useState(false)
   const [douhotStatus, setDouhotStatus] = useState<DouhotStatus>({ loggedIn: false, nickname: '', updatedAt: '' })
+  const [downloadingKey, setDownloadingKey] = useState<string>('')
+  const [downloadedFiles, setDownloadedFiles] = useState<Record<string, string>>({})
+
+  async function handleDownloadHotVideo(it: HotTrendItem) {
+    const key = `${it.rankIdx}-${it.boardName}-${it.title}`
+    const dyAcc = accounts.find((a) => a.id === selectedID && a.platform === 'douyin') || accounts.find((a) => a.platform === 'douyin')
+    setDownloadingKey(key)
+    setErrorMsg('')
+    try {
+      const res = await app()?.DownloadHotTrendVideo(it.targetURL, it.title, dyAcc?.id || '')
+      if (res?.filePath) {
+        setDownloadedFiles((prev) => ({ ...prev, [key]: res.filePath }))
+        setSyncLog(`已下载热点视频：${res.fileName}`)
+      }
+    } catch (e) {
+      setSyncLog('')
+      setErrorMsg('下载视频失败：' + String(e))
+    } finally {
+      setDownloadingKey('')
+    }
+  }
 
   async function loadAccounts() {
     const [plats, accs, snaps] = await Promise.all([
@@ -710,23 +734,57 @@ export function Analytics({ onGoPublish, onUseTopic }: AnalyticsProps) {
                           </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2.5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
                         {(it.hotValue > 0 || it.likeCount > 0) && (
                           <span className="tabular-nums text-[12px] text-[var(--ink-secondary)]">
                             {formatNum(it.hotValue || it.likeCount)} 热度
                           </span>
                         )}
-                        {it.targetURL && (
-                          <a
-                            href={it.targetURL}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
-                            title="打开原页面"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        )}
+                        {it.targetURL && (() => {
+                          const cardKey = `${it.rankIdx}-${it.boardName}-${it.title}`
+                          const savedPath = downloadedFiles[cardKey]
+                          const isDownloading = downloadingKey === cardKey
+                          if (savedPath) {
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => app()?.OpenPathInExplorer(savedPath)}
+                                  className="apple-btn-secondary flex items-center gap-1 px-2.5 py-1 text-[11.5px] text-[var(--status-green)]"
+                                  title={savedPath}
+                                >
+                                  <FolderOpen className="h-3 w-3" />
+                                  打开目录
+                                </button>
+                                {onSendVideoToASR && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSendVideoToASR(savedPath)}
+                                    className="apple-btn-primary flex items-center gap-1 px-2.5 py-1 text-[11.5px]"
+                                  >
+                                    <AudioLines className="h-3 w-3" />
+                                    语音识别
+                                  </button>
+                                )}
+                              </>
+                            )
+                          }
+                          return (
+                            <button
+                              type="button"
+                              disabled={isDownloading}
+                              onClick={() => handleDownloadHotVideo(it)}
+                              className="apple-btn-secondary flex items-center gap-1 px-2.5 py-1 text-[11.5px]"
+                            >
+                              {isDownloading ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Download className="h-3 w-3" />
+                              )}
+                              {isDownloading ? '下载中…' : '下载视频'}
+                            </button>
+                          )
+                        })()}
                         <button
                           type="button"
                           onClick={() => onUseTopic(it.title.slice(0, 48))}

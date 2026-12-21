@@ -12,13 +12,13 @@ import {
   Trash2,
 } from 'lucide-react'
 import { app, formatDuration } from '../api'
-import type { ExportedAudioDTO, VoiceOption } from '../types'
+import type { ExportedAudioDTO, JianyingStatusDTO, VoiceOption } from '../types'
 
 interface VoiceStudioProps {
   onSendAudioToStudio: (filePath: string) => void
 }
 
-type CategoryKey = 'all' | 'mandarin' | 'dialect' | 'en' | 'ja_ko' | 'local'
+type CategoryKey = 'all' | 'mandarin' | 'dialect' | 'en' | 'ja_ko' | 'jianying' | 'local'
 
 const CATEGORIES: { id: CategoryKey; label: string }[] = [
   { id: 'all', label: '全部角色' },
@@ -26,10 +26,12 @@ const CATEGORIES: { id: CategoryKey; label: string }[] = [
   { id: 'dialect', label: '方言 / 粤语 / 台湾' },
   { id: 'en', label: '英文 / 多语种' },
   { id: 'ja_ko', label: '日语 / 韩语' },
+  { id: 'jianying', label: '剪映 SAMI' },
   { id: 'local', label: '本地离线' },
 ]
 
 function categorize(v: VoiceOption): CategoryKey {
+  if (v.provider === 'jianying_sami') return 'jianying'
   if (v.provider === 'local_sapi') return 'local'
   const loc = v.language.toLowerCase()
   if (loc === 'zh-cn') return 'mandarin'
@@ -54,6 +56,7 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
   const [audios, setAudios] = useState<ExportedAudioDTO[]>([])
   const [notice, setNotice] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
+  const [jianyingStatus, setJianyingStatus] = useState<JianyingStatusDTO | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
   async function refreshAudios() {
@@ -63,12 +66,21 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
 
   useEffect(() => {
     app()?.ListVoices().then((v) => v && setVoices(v)).catch(() => {})
+    app()?.GetJianyingStatus().then((st) => st && setJianyingStatus(st)).catch(() => {})
     refreshAudios()
   }, [])
+
+  const jianyingReady = Boolean(jianyingStatus?.configFound)
+
+  const visibleCategories = useMemo(
+    () => CATEGORIES.filter((c) => c.id !== 'jianying' || jianyingReady),
+    [jianyingReady],
+  )
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return voices.filter((v) => {
+      if (v.provider === 'jianying_sami' && !jianyingReady) return false
       if (category !== 'all' && categorize(v) !== category) return false
       if (!q) return true
       return (
@@ -78,7 +90,7 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
         v.language.toLowerCase().includes(q)
       )
     })
-  }, [voices, category, query])
+  }, [voices, category, query, jianyingReady])
 
   const selectedVoice = voices.find((v) => v.id === selectedID) || voices[0]
   const rateStr = `${rateNum >= 0 ? '+' : ''}${rateNum}%`
@@ -112,6 +124,15 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
         : v.language.startsWith('ja')
           ? 'こんにちは、MochiClip の無料音声プレビューです。'
           : '你好，我是内置的免费神经语音角色，现在为你试听效果。'
+      if (v.provider === 'jianying_sami') {
+        const res = await app()?.PreviewJianyingVoice(sample, v.id)
+        if (res?.audioURL && audioRef.current) {
+          audioRef.current.src = res.audioURL
+          await audioRef.current.play()
+        }
+        if (res?.fallbackNote) setNotice(res.fallbackNote)
+        return
+      }
       const provider = v.provider === 'local_sapi' ? 'local_sapi' : 'edge'
       const res = await app()?.PreviewVoice(sample, provider, v.id, rateStr)
       if (res?.audioURL && audioRef.current) {
@@ -135,9 +156,15 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
     setNotice('')
     setExporting(true)
     try {
+      const provider =
+        selectedVoice.provider === 'jianying_sami'
+          ? 'jianying_sami'
+          : selectedVoice.provider === 'local_sapi'
+            ? 'local_sapi'
+            : 'edge'
       const res = await app()?.ExportVoiceAudio({
         text: text.trim(),
-        provider: selectedVoice.provider === 'local_sapi' ? 'local_sapi' : 'edge',
+        provider,
         voice: selectedVoice.id,
         rate: rateStr,
         pitch: pitchStr,
@@ -191,7 +218,7 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_356px]">
+      <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         {/* Left: Generator + Character Gallery */}
         <div className="flex min-w-0 flex-col gap-5">
           {/* Text-to-MP3 Composer */}
@@ -253,12 +280,12 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
           <section className="apple-card p-5">
             <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-1.5">
-                {CATEGORIES.map((c) => (
+                {visibleCategories.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => setCategory(c.id)}
-                    className={`rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                    className={`rounded-full px-3 py-1 text-[11.5px] font-medium transition-colors ${
                       category === c.id
                         ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
                         : 'bg-[var(--bg-input)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -287,7 +314,7 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
                   <div
                     key={v.id}
                     onClick={() => setSelectedID(v.id)}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 transition-all ${
+                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 transition-colors ${
                       active
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                         : 'border-[var(--border-hairline)] bg-[var(--bg-card-subtle)] hover:border-[var(--border-strong)]'
@@ -329,11 +356,11 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
         </div>
 
         {/* Right: Exported Audio Library */}
-        <aside className="apple-card flex flex-col p-5 xl:self-start">
+        <aside className="apple-card flex min-w-0 flex-col p-4 xl:self-start">
           <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <AudioWaveform className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
-              <h2 className="text-[14px] font-semibold">已生成音频（{audios.length}）</h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <AudioWaveform className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.8} />
+              <h2 className="truncate text-[14px] font-semibold">已生成音频（{audios.length}）</h2>
             </div>
           </div>
 
@@ -342,17 +369,17 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
               还没有导出音频<br />点击「免费生成 MP3 音频」开始
             </div>
           ) : (
-            <div className="flex max-h-[600px] flex-col gap-3 overflow-y-auto pr-1">
+            <div className="flex max-h-[600px] min-w-0 flex-col gap-3 overflow-y-auto pr-1">
               {audios.map((a) => (
-                <div key={a.filePath} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card-subtle)] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[12px] font-medium text-[var(--ink-primary)]">{a.name}</span>
+                <div key={a.filePath} className="min-w-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card-subtle)] p-3">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-[12px] font-medium text-[var(--ink-primary)]">{a.name}</span>
                     <span className="tabular-nums shrink-0 text-[10.5px] text-[var(--ink-tertiary)]">
                       {(a.sizeBytes / 1024).toFixed(0)} KB
                     </span>
                   </div>
-                  <audio src={a.audioURL} controls className="mt-2 h-8 w-full" />
-                  <div className="mt-2 flex items-center justify-between gap-2">
+                  <audio src={a.audioURL} controls className="mt-2 h-8 w-full max-w-full" />
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -374,9 +401,9 @@ export function VoiceStudio({ onSendAudioToStudio }: VoiceStudioProps) {
                     <button
                       type="button"
                       onClick={() => onSendAudioToStudio(a.filePath)}
-                      className="flex items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent)] hover:brightness-95"
+                      className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent)] hover:brightness-95"
                     >
-                      送去合成视频
+                      送去创作台
                       <ArrowUpRight className="h-3 w-3" />
                     </button>
                   </div>

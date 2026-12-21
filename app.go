@@ -2,17 +2,23 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -21,6 +27,7 @@ import (
 	"mochiclip/internal/editor"
 	"mochiclip/internal/imagegen"
 	"mochiclip/internal/llm"
+	"mochiclip/internal/mcpserver"
 	"mochiclip/internal/mediaagent"
 	"mochiclip/internal/pipeline"
 	"mochiclip/internal/postskill"
@@ -41,8 +48,11 @@ type App struct {
 	callbackHub *mediaagent.CallbackHub
 	dataDir     string
 
-	mu      sync.Mutex
-	cancels map[string]context.CancelFunc
+	mu            sync.Mutex
+	cancels       map[string]context.CancelFunc
+	mcpSrv        *mcpserver.Server
+	mcpHTTPServer *http.Server
+	mcpHTTPPort   int
 }
 
 func NewApp() *App {
@@ -73,9 +83,11 @@ func (a *App) startup(ctx context.Context) {
 		}
 	})
 	a.scheduler.Start(ctx)
+	a.RestartMCPHTTPServerIfNeeded()
 }
 
 func (a *App) shutdown(_ context.Context) {
+	a.stopMCPHTTPServer()
 	if a.scheduler != nil {
 		a.scheduler.Stop()
 	}
@@ -169,6 +181,63 @@ func (a *App) MediaURL(absPath string) string {
 		return u
 	}
 	return mediaRelURL(a.GetEffectiveAutoDownloadDir(), "/gallery/", absPath)
+}
+
+// GetAudioPreviewURL returns a sandboxed /media/ URL for any local audio file (<=50MB),
+// caching files outside dataDir under data/cache/audio_preview/.
+func (a *App) GetAudioPreviewURL(absPath string) (string, error) {
+	p := strings.TrimSpace(absPath)
+	if p == "" {
+		return "", errors.New("音频路径为空")
+	}
+	if u := a.MediaURL(p); u != "" {
+		return u, nil
+	}
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() {
+		return "", fmt.Errorf("无法读取音频文件: %w", err)
+	}
+	const maxSize = 50 << 20
+	if info.Size() > maxSize {
+		return "", errors.New("音频文件超过 50MB 试听限制")
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	switch ext {
+	case ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac":
+	default:
+		return "", fmt.Errorf("不支持的音频格式: %s", ext)
+	}
+	cacheDir := filepath.Join(a.dataDir, "cache", "audio_preview")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", filepath.Clean(p), info.Size(), info.ModTime().UnixNano())))
+	dst := filepath.Join(cacheDir, hex.EncodeToString(sum[:12])+ext)
+	if _, statErr := os.Stat(dst); statErr != nil {
+		src, oErr := os.Open(p)
+		if oErr != nil {
+			return "", oErr
+		}
+		defer src.Close()
+		out, cErr := os.Create(dst)
+		if cErr != nil {
+			return "", cErr
+		}
+		_, cpErr := io.Copy(out, io.LimitReader(src, maxSize+1))
+		clErr := out.Close()
+		if cpErr != nil || clErr != nil {
+			_ = os.Remove(dst)
+			if cpErr != nil {
+				return "", cpErr
+			}
+			return "", clErr
+		}
+	}
+	u := a.MediaURL(dst)
+	if u == "" {
+		return "", errors.New("无法生成音频预览地址")
+	}
+	return u, nil
 }
 
 // Window controls
@@ -314,6 +383,35 @@ func (a *App) SelectImageFile() (string, error) {
 	})
 }
 
+func (a *App) SelectVideoFile() (string, error) {
+	return wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title:            "选择视频文件",
+		DefaultDirectory: a.dialogDefaultDir(""),
+		Filters: []wailsRuntime.FileFilter{
+			{DisplayName: "视频文件 (*.mp4, *.mov, *.mkv, *.webm, *.avi, *.m4v)", Pattern: "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v"},
+		},
+	})
+}
+
+func (a *App) SaveTextFile(defaultName, content string) (string, error) {
+	outPath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
+		Title:            "导出文件",
+		DefaultDirectory: a.dialogDefaultDir(""),
+		DefaultFilename:  defaultName,
+		Filters: []wailsRuntime.FileFilter{
+			{DisplayName: "JSON 文件 (*.json)", Pattern: "*.json"},
+			{DisplayName: "文本文件 (*.txt, *.md)", Pattern: "*.txt;*.md"},
+		},
+	})
+	if err != nil || strings.TrimSpace(outPath) == "" {
+		return "", err
+	}
+	if err := os.WriteFile(outPath, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return outPath, nil
+}
+
 func (a *App) SelectExecutable(title string) (string, error) {
 	return wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
 		Title:            title,
@@ -337,7 +435,99 @@ func (a *App) SaveSettings(cfg store.AppSettings) error {
 	if a.store == nil {
 		return errors.New("store not ready")
 	}
-	return a.store.SaveSettings(cfg)
+	if err := a.store.SaveSettings(cfg); err != nil {
+		return err
+	}
+	a.RestartMCPHTTPServerIfNeeded()
+	return nil
+}
+
+func normalizeMCPPort(port int) int {
+	if port <= 0 || port > 65535 {
+		return 18765
+	}
+	return port
+}
+
+func (a *App) stopMCPHTTPServer() {
+	a.mu.Lock()
+	srv := a.mcpHTTPServer
+	a.mcpHTTPServer = nil
+	a.mcpHTTPPort = 0
+	a.mu.Unlock()
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}
+}
+
+func (a *App) RestartMCPHTTPServerIfNeeded() {
+	cfg := store.DefaultSettings()
+	if a.store != nil {
+		if c, err := a.store.GetSettings(); err == nil {
+			cfg = c
+		}
+	}
+	if !cfg.MCPHTTPEnabled {
+		a.stopMCPHTTPServer()
+		return
+	}
+	port := normalizeMCPPort(cfg.MCPHTTPPort)
+	a.mu.Lock()
+	if a.mcpHTTPServer != nil && a.mcpHTTPPort == port {
+		a.mu.Unlock()
+		return
+	}
+	oldSrv := a.mcpHTTPServer
+	a.mcpHTTPServer = nil
+	a.mcpHTTPPort = 0
+	if a.mcpSrv == nil {
+		a.mcpSrv = mcpserver.New(a.MCPBackend(), mcpserver.ServerInfo{
+			Name:    "MochiClip",
+			Version: "1.0.0",
+		})
+	}
+	handler := a.mcpSrv.HTTPHandler()
+	a.mu.Unlock()
+
+	if oldSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = oldSrv.Shutdown(ctx)
+		cancel()
+	}
+
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		msg := fmt.Sprintf("MochiClip MCP HTTP server failed to bind %s: %v", addr, err)
+		if a.ctx != nil {
+			wailsRuntime.LogErrorf(a.ctx, "%s", msg)
+		} else {
+			log.Println(msg)
+		}
+		return
+	}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	a.mu.Lock()
+	a.mcpHTTPServer = srv
+	a.mcpHTTPPort = port
+	a.mu.Unlock()
+
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			msg := fmt.Sprintf("MochiClip MCP HTTP server error: %v", err)
+			if a.ctx != nil {
+				wailsRuntime.LogErrorf(a.ctx, "%s", msg)
+			} else {
+				log.Println(msg)
+			}
+		}
+	}()
 }
 
 func (a *App) GetDataDir() string {
@@ -488,7 +678,7 @@ func (a *App) GenerateScript(req llm.GenerateRequest) (*llm.ScriptPlan, error) {
 	defer cancel()
 	c := a.resolveLLMClient("", cfg)
 	if c == nil {
-		return nil, errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
+		return nil, errors.New("请先在设置添加并启用一个 LLM 对话模型")
 	}
 	return c.GeneratePlan(ctx, req)
 }
@@ -632,6 +822,9 @@ func (a *App) ExportVoiceAudio(req ExportVoiceRequest) (ExportVoiceResult, error
 		OpenAIVoice:          cfg.OpenAITTSVoice,
 		CustomTTSURL:         cfg.CustomTTSURL,
 		CustomTTSHeadersJSON: cfg.CustomTTSHeadersJSON,
+		JianyingDeviceID:     cfg.JianyingDeviceID,
+		JianyingIID:          cfg.JianyingIID,
+		FFmpegPath:           env.FFmpegPath,
 		AllowOfflineFallback: false,
 		ProbeDuration: func(p string) (float64, error) {
 			return editor.ProbeDuration(ctx, env.FFprobePath, p)
@@ -721,6 +914,7 @@ func (a *App) PreviewVoice(text, provider, voice, rate string) (VoicePreviewResu
 		provider = cfg.TTSProvider
 	}
 	outPath := filepath.Join(a.dataDir, "work", "preview.mp3")
+	env := editor.DetectEnvironment(cfg.FFmpegPath, cfg.FFprobePath)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	res, err := tts.Synthesize(ctx, tts.SynthesizeOptions{
@@ -738,6 +932,9 @@ func (a *App) PreviewVoice(text, provider, voice, rate string) (VoicePreviewResu
 		OpenAIVoice:          cfg.OpenAITTSVoice,
 		CustomTTSURL:         cfg.CustomTTSURL,
 		CustomTTSHeadersJSON: cfg.CustomTTSHeadersJSON,
+		JianyingDeviceID:     cfg.JianyingDeviceID,
+		JianyingIID:          cfg.JianyingIID,
+		FFmpegPath:           env.FFmpegPath,
 		AllowOfflineFallback: true,
 	})
 	if err != nil {
@@ -761,6 +958,18 @@ func (a *App) GetAnimationPreviewHTML(style, title, script, aspect string) strin
 	return webrender.BuildPresetHTML(style, title, lines, w, h)
 }
 
+func (a *App) loadAnimSkillInstructions(skillID string) string {
+	if strings.TrimSpace(skillID) == "" {
+		return ""
+	}
+	if dir, err := animskill.ResolveSkillsDir(a.dataDir); err == nil {
+		if sk, sErr := animskill.Get(dir, skillID); sErr == nil {
+			return sk.Instructions
+		}
+	}
+	return ""
+}
+
 func (a *App) GenerateWebAnimationHTML(topic, visualStyle, script, skillID, aspect string, durationSec float64) (string, error) {
 	cfg, err := a.store.GetSettings()
 	if err != nil {
@@ -773,21 +982,20 @@ func (a *App) GenerateWebAnimationHTML(topic, visualStyle, script, skillID, aspe
 	if durationSec <= 0 {
 		durationSec = 15
 	}
-	skillInstructions := ""
-	if skillID != "" {
-		if dir, dErr := animskill.ResolveSkillsDir(a.dataDir); dErr == nil {
-			if sk, sErr := animskill.Get(dir, skillID); sErr == nil {
-				skillInstructions = sk.Instructions
-			}
+	skillInstructions := a.loadAnimSkillInstructions(skillID)
+	var timedSegs []llm.TimedSegment
+	if strings.TrimSpace(script) != "" {
+		for _, cue := range tts.AllocateCues(script, durationSec) {
+			timedSegs = append(timedSegs, llm.TimedSegment{StartSec: cue.StartSec, EndSec: cue.EndSec, Text: cue.Text})
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	c := a.resolveLLMClient("", cfg)
 	if c == nil {
-		return "", errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
+		return "", errors.New("请先在设置添加并启用一个 LLM 对话模型")
 	}
-	return c.GenerateWebAnimationHTML(ctx, topic, visualStyle, script, skillInstructions, w, h, durationSec)
+	return c.GenerateWebAnimationHTML(ctx, topic, visualStyle, script, skillInstructions, timedSegs, w, h, durationSec)
 }
 
 // Animation Skills (curated GitHub SKILL.md files stored in skills/web-anim/)
@@ -818,6 +1026,263 @@ func (a *App) DeleteAnimSkill(id string) error {
 		return err
 	}
 	return animskill.Delete(dir, id)
+}
+
+// Multi-file & folder Skill import with strict frontmatter/JSON compliance validation.
+
+type SkillImportError struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
+}
+
+type SkillImportReport struct {
+	Total       int                `json:"total"`
+	Imported    int                `json:"imported"`
+	Skipped     int                `json:"skipped"`
+	Errors      []SkillImportError `json:"errors"`
+	ImportedIDs []string           `json:"importedIDs"`
+}
+
+var skillSlugRe = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+
+func (a *App) SelectSkillFiles() ([]string, error) {
+	paths, err := wailsRuntime.OpenMultipleFilesDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title:            "选择 Skill 文件 (Markdown / JSON)",
+		DefaultDirectory: a.dialogDefaultDir(""),
+		Filters: []wailsRuntime.FileFilter{
+			{DisplayName: "Skill 文件 (*.md, *.json, *.txt)", Pattern: "*.md;*.json;*.txt"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if paths == nil {
+		return []string{}, nil
+	}
+	return paths, nil
+}
+
+func slugifySkillID(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.Trim(skillSlugRe.ReplaceAllString(s, "-"), "-")
+	return s
+}
+
+func parseAndValidateSkillFile(fp string) (animskill.Skill, error) {
+	info, err := os.Stat(fp)
+	if err != nil {
+		return animskill.Skill{}, fmt.Errorf("无法读取文件: %v", err)
+	}
+	if info.IsDir() {
+		return animskill.Skill{}, errors.New("目标是目录而非文件")
+	}
+	if info.Size() > 2<<20 {
+		return animskill.Skill{}, errors.New("文件超过 2MB 限制")
+	}
+	rawBytes, err := os.ReadFile(fp)
+	if err != nil {
+		return animskill.Skill{}, fmt.Errorf("读取失败: %v", err)
+	}
+	ext := strings.ToLower(filepath.Ext(fp))
+	baseName := strings.TrimSuffix(filepath.Base(fp), filepath.Ext(fp))
+	fallbackID := baseName
+	if strings.EqualFold(baseName, "SKILL") {
+		parent := filepath.Base(filepath.Dir(fp))
+		if parent != "" && parent != "." && parent != string(filepath.Separator) {
+			fallbackID = parent
+		}
+	}
+
+	var sk animskill.Skill
+	switch ext {
+	case ".json":
+		var j struct {
+			ID           string `json:"id"`
+			Name         string `json:"name"`
+			Source       string `json:"source"`
+			Scope        string `json:"scope"`
+			Family       string `json:"family"`
+			Category     string `json:"category"`
+			Preview      string `json:"preview"`
+			Description  string `json:"description"`
+			Instructions string `json:"instructions"`
+			SystemRule   string `json:"systemRule"`
+		}
+		if err := json.Unmarshal(rawBytes, &j); err != nil {
+			return animskill.Skill{}, fmt.Errorf("JSON 解析失败: %v", err)
+		}
+		if strings.TrimSpace(j.Name) == "" {
+			return animskill.Skill{}, errors.New("缺少必填字段 name")
+		}
+		instr := strings.TrimSpace(j.Instructions)
+		if instr == "" {
+			instr = strings.TrimSpace(j.SystemRule)
+		}
+		sk = animskill.Skill{
+			ID:           strings.TrimSpace(j.ID),
+			Name:         strings.TrimSpace(j.Name),
+			Source:       strings.TrimSpace(j.Source),
+			Scope:        strings.ToLower(strings.TrimSpace(j.Scope)),
+			Family:       strings.TrimSpace(j.Family),
+			Category:     strings.TrimSpace(j.Category),
+			Preview:      strings.TrimSpace(j.Preview),
+			Description:  strings.TrimSpace(j.Description),
+			Instructions: instr,
+		}
+		if sk.ID == "" {
+			sk.ID = fallbackID
+		}
+	case ".md", ".txt":
+		raw := strings.ReplaceAll(string(rawBytes), "\r\n", "\n")
+		if strings.HasPrefix(raw, "---\n") && !strings.Contains(raw[4:], "\n---\n") && !strings.HasSuffix(raw[4:], "\n---") {
+			return animskill.Skill{}, errors.New("YAML frontmatter 未正确闭合（缺少 ---）")
+		}
+		sk = animskill.ParseMarkdown(raw, fallbackID)
+		if strings.HasPrefix(raw, "---\n") {
+			if end := strings.Index(raw[4:], "\n---\n"); end != -1 {
+				meta := raw[4 : 4+end]
+				hasName := false
+				for _, line := range strings.Split(meta, "\n") {
+					k, v, ok := strings.Cut(line, ":")
+					if !ok {
+						continue
+					}
+					if strings.EqualFold(strings.TrimSpace(k), "name") && strings.TrimSpace(v) != "" {
+						hasName = true
+					}
+				}
+				if !hasName && strings.TrimSpace(sk.ID) == "" {
+					return animskill.Skill{}, errors.New("YAML frontmatter 缺少 name 或 id")
+				}
+			}
+		}
+	default:
+		return animskill.Skill{}, fmt.Errorf("不支持的文件扩展名: %s", ext)
+	}
+
+	if strings.TrimSpace(sk.Name) == "" {
+		return animskill.Skill{}, errors.New("name 不能为空")
+	}
+	slug := slugifySkillID(sk.ID)
+	if slug == "" {
+		slug = slugifySkillID(sk.Name)
+	}
+	if slug == "" {
+		return animskill.Skill{}, errors.New("无法生成合法的 Skill slug ID")
+	}
+	sk.ID = slug
+
+	scope := strings.ToLower(strings.TrimSpace(sk.Scope))
+	if scope == "" {
+		scope = "both"
+	}
+	switch scope {
+	case "web_anim", "ai_video", "both":
+		sk.Scope = scope
+	default:
+		return animskill.Skill{}, fmt.Errorf("scope 非法 (%s)，仅允许 web_anim | ai_video | both", scope)
+	}
+
+	if utf8.RuneCountInString(strings.TrimSpace(sk.Instructions)) < 20 {
+		return animskill.Skill{}, errors.New("instructions 正文长度不足 20 字符")
+	}
+	return sk, nil
+}
+
+func (a *App) ImportSkillsFromFiles(paths []string, target string) (SkillImportReport, error) {
+	report := SkillImportReport{
+		Errors:      []SkillImportError{},
+		ImportedIDs: []string{},
+	}
+	target = strings.ToLower(strings.TrimSpace(target))
+	if target != "copy" {
+		target = "anim"
+	}
+	if target == "copy" && a.store == nil {
+		return report, errors.New("数据库未就绪")
+	}
+	seen := make(map[string]bool)
+	for _, rawPath := range paths {
+		fp := strings.TrimSpace(rawPath)
+		if fp == "" {
+			continue
+		}
+		if seen[fp] {
+			continue
+		}
+		seen[fp] = true
+		report.Total++
+		sk, err := parseAndValidateSkillFile(fp)
+		if err != nil {
+			report.Skipped++
+			report.Errors = append(report.Errors, SkillImportError{File: fp, Reason: err.Error()})
+			continue
+		}
+		if target == "copy" {
+			cat := sk.Category
+			if cat == "" {
+				cat = "通用"
+			}
+			saved, saveErr := a.SaveCopySkill(store.CopySkill{
+				ID:          sk.ID,
+				Name:        sk.Name,
+				Category:    cat,
+				Description: sk.Description,
+				SystemRule:  sk.Instructions,
+				IsBuiltin:   false,
+			})
+			if saveErr != nil {
+				report.Skipped++
+				report.Errors = append(report.Errors, SkillImportError{File: fp, Reason: saveErr.Error()})
+				continue
+			}
+			report.Imported++
+			report.ImportedIDs = append(report.ImportedIDs, saved.ID)
+		} else {
+			saved, saveErr := a.SaveAnimSkill(sk)
+			if saveErr != nil {
+				report.Skipped++
+				report.Errors = append(report.Errors, SkillImportError{File: fp, Reason: saveErr.Error()})
+				continue
+			}
+			report.Imported++
+			report.ImportedIDs = append(report.ImportedIDs, saved.ID)
+		}
+	}
+	return report, nil
+}
+
+func (a *App) ImportSkillsFromDir(dir string, target string) (SkillImportReport, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return SkillImportReport{Errors: []SkillImportError{}, ImportedIDs: []string{}}, errors.New("目录路径为空")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return SkillImportReport{Errors: []SkillImportError{}, ImportedIDs: []string{}}, err
+	}
+	var paths []string
+	for _, e := range entries {
+		full := filepath.Join(dir, e.Name())
+		if e.IsDir() {
+			subEntries, sErr := os.ReadDir(full)
+			if sErr != nil {
+				continue
+			}
+			for _, se := range subEntries {
+				if !se.IsDir() && strings.EqualFold(se.Name(), "SKILL.md") {
+					paths = append(paths, filepath.Join(full, se.Name()))
+					break
+				}
+			}
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext == ".md" || ext == ".json" {
+			paths = append(paths, full)
+		}
+	}
+	return a.ImportSkillsFromFiles(paths, target)
 }
 
 // Template Library
@@ -852,6 +1317,10 @@ func (a *App) DeleteTemplate(id string) error {
 // Batch Template Generation Mode ("按模板生成")
 
 func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, externalAudioPath string, copySkillID string, safeZoneOverride string) (string, error) {
+	return a.StartBatchTemplateGenerateWithEngine(templateID, topics, externalAudioPath, copySkillID, safeZoneOverride, "ffmpeg")
+}
+
+func (a *App) StartBatchTemplateGenerateWithEngine(templateID string, topics []string, externalAudioPath string, copySkillID string, safeZoneOverride string, editEngine string) (string, error) {
 	if a.store == nil {
 		return "", errors.New("数据库未就绪")
 	}
@@ -876,14 +1345,7 @@ func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, ext
 		return "", errors.New("请输入至少一个主题或导入音频文件")
 	}
 
-	skillInstr := ""
-	if tpl.Config.AnimSkillID != "" {
-		if dir, dErr := animskill.ResolveSkillsDir(a.dataDir); dErr == nil {
-			if sk, sErr := animskill.Get(dir, tpl.Config.AnimSkillID); sErr == nil {
-				skillInstr = sk.Instructions
-			}
-		}
-	}
+	// Template batch runs strictly apply preset templates + TTS/audio fusion (never LLM HTML generation).
 
 	batchID := "batch-" + uuid.NewString()[:8]
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -931,12 +1393,14 @@ func (a *App) StartBatchTemplateGenerate(templateID string, topics []string, ext
 				Rate:              tpl.Config.Rate,
 				BGMVolume:         tpl.Config.BGMVolume,
 				Aspect:            tpl.Config.Aspect,
+				EditEngine:        strings.TrimSpace(editEngine),
 				MaterialSource:    "auto",
 				LocalMaterialDir:  cfg.LocalMaterialDir,
 				Transition:        tpl.Config.Transition,
 				AnimStyle:         tpl.Config.AnimStyle,
-				AnimSkillID:       tpl.Config.AnimSkillID,
-				SkillInstructions: skillInstr,
+				AnimSkillID:       "",
+				SkillInstructions: "",
+				AIPageGenerate:    false,
 				CustomHTML:        tpl.Config.CustomHTML,
 				AnimFPS:           24,
 				StaticStyle:       tpl.Config.StaticStyle,
@@ -1004,7 +1468,7 @@ func (a *App) GeneratePostContent(req postskill.GeneratePostRequest) (*postskill
 	defer cancel()
 	c := a.resolveLLMClient("", cfg)
 	if c == nil {
-		return nil, errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
+		return nil, errors.New("请先在设置添加并启用一个 LLM 对话模型")
 	}
 	if strings.TrimSpace(req.CustomSystemRule) == "" && strings.TrimSpace(req.SkillID) != "" {
 		if sk, sErr := a.store.GetCopySkill(req.SkillID); sErr == nil && sk != nil {
@@ -1383,7 +1847,7 @@ func (a *App) StartAIGenTask(req AIGenTaskRequest) (AIGenMessageDTO, error) {
 		model, err = a.store.GetDefaultMediaModel(mode)
 	}
 	if err != nil || model == nil {
-		return AIGenMessageDTO{}, fmt.Errorf("未找到可用的 %s 模型，请先在偏好设置配置", mode)
+		return AIGenMessageDTO{}, fmt.Errorf("未找到可用的 %s 模型，请先在设置配置", mode)
 	}
 
 	size := strings.TrimSpace(req.Size)
@@ -1782,6 +2246,37 @@ func (a *App) StartGenerate(req pipeline.GenerateRequest) (string, error) {
 		taskID = "task-" + uuid.NewString()[:8]
 	}
 	req.TaskID = taskID
+	if strings.TrimSpace(req.SkillInstructions) == "" && strings.TrimSpace(req.AnimSkillID) != "" {
+		req.SkillInstructions = a.loadAnimSkillInstructions(req.AnimSkillID)
+	}
+
+	historyID := strings.TrimSpace(req.HistoryID)
+	if historyID == "" {
+		historyID = "hist-" + taskID
+	}
+	req.HistoryID = historyID
+	mode := strings.TrimSpace(req.TemplateMode)
+	if mode == "" {
+		mode = "stock_mix"
+	}
+	title := strings.TrimSpace(req.Topic)
+	if title == "" {
+		title = strings.TrimSpace(req.DouyinTitle)
+	}
+	if title == "" {
+		title = "未命名创作任务"
+	}
+	if payloadBytes, pErr := json.Marshal(req); pErr == nil {
+		_ = a.store.UpsertCreationHistory(store.CreationHistoryRow{
+			ID:           historyID,
+			Mode:         mode,
+			Title:        title,
+			Status:       "running",
+			ProgressPct:  2,
+			ProgressNote: "正在初始化自动剪辑引擎…",
+			PayloadJSON:  string(payloadBytes),
+		})
+	}
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
@@ -1794,7 +2289,22 @@ func (a *App) StartGenerate(req pipeline.GenerateRequest) (string, error) {
 			delete(a.cancels, taskID)
 			a.mu.Unlock()
 		}()
+		lastPct := 0
 		_, runErr := pipeline.Run(runCtx, a.store, cfg, req, func(evt pipeline.ProgressEvent) {
+			pct := int(evt.Percent)
+			if evt.Status == "success" {
+				outPath, thumbPath := "", ""
+				if evt.VideoID != "" {
+					if vr, gErr := a.store.GetVideo(evt.VideoID); gErr == nil && vr != nil {
+						outPath = vr.VideoPath
+						thumbPath = vr.ThumbPath
+					}
+				}
+				_ = a.store.UpdateCreationHistoryStatus(historyID, "completed", 100, evt.Message, evt.VideoID, outPath, thumbPath)
+			} else if pct >= lastPct+15 || evt.Stage == "render" || evt.Stage == "tts" {
+				lastPct = pct
+				_ = a.store.UpdateCreationHistoryStatus(historyID, "running", pct, evt.Message, "", "", "")
+			}
 			if a.ctx != nil {
 				wailsRuntime.EventsEmit(a.ctx, "pipeline:progress", evt)
 			}
@@ -1804,6 +2314,11 @@ func (a *App) StartGenerate(req pipeline.GenerateRequest) (string, error) {
 			if errors.Is(runCtx.Err(), context.Canceled) {
 				status = "cancelled"
 			}
+			histStatus := "failed"
+			if status == "cancelled" {
+				histStatus = "draft"
+			}
+			_ = a.store.UpdateCreationHistoryStatus(historyID, histStatus, lastPct, runErr.Error(), "", "", "")
 			if a.ctx != nil {
 				wailsRuntime.EventsEmit(a.ctx, "pipeline:progress", pipeline.ProgressEvent{
 					TaskID:  taskID,
@@ -1843,6 +2358,9 @@ func (a *App) ListVideos() ([]VideoDTO, error) {
 	}
 	out := make([]VideoDTO, 0, len(list))
 	for _, v := range list {
+		if v.Status == "jianying_draft" || strings.TrimSpace(v.VideoPath) == "" {
+			continue
+		}
 		out = append(out, VideoDTO{
 			VideoRecord: v,
 			VideoURL:    a.MediaURL(v.VideoPath),
@@ -2274,6 +2792,41 @@ func (a *App) RefreshHotTrends(source string, accountID string, keyword string) 
 	return out, nil
 }
 
+func (a *App) DownloadHotTrendVideo(targetURL, titleHint, accountID string) (*publisher.DouyinDownloadResult, error) {
+	targetURL = strings.TrimSpace(targetURL)
+	if targetURL == "" {
+		return nil, errors.New("请提供抖音视频链接或分享口令")
+	}
+	destDir := filepath.Join(a.GetEffectiveAutoDownloadDir(), "douyin_hot")
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return nil, err
+	}
+	cookiePath := ""
+	resolvedAccountID := strings.TrimSpace(accountID)
+	if acc := a.findDouyinAccount(resolvedAccountID); acc != nil {
+		cookiePath = acc.CookiePath
+		resolvedAccountID = acc.ID
+	}
+	_ = a.currentPublisher()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	return a.pub.DownloadDouyinVideo(ctx, publisher.DouyinDownloadRequest{
+		TargetURL:  targetURL,
+		CookiePath: cookiePath,
+		DestDir:    destDir,
+		TitleHint:  strings.TrimSpace(titleHint),
+		AccountID:  resolvedAccountID,
+		OnLog: func(line string) {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "analytics:log", map[string]string{
+					"accountID": resolvedAccountID,
+					"line":      line,
+				})
+			}
+		},
+	})
+}
+
 // AI Account Diagnosis & Retention Works Review
 
 func (a *App) GetAccountAIReports(accountID string) ([]store.AccountAIReport, error) {
@@ -2315,7 +2868,7 @@ func (a *App) RunAccountAIAnalysis(accountID string, reportType string) (*store.
 	}
 	client := a.resolveLLMClient("", cfg)
 	if client == nil {
-		return nil, errors.New("请先在偏好设置添加并启用一个 LLM 对话模型")
+		return nil, errors.New("请先在设置添加并启用一个 LLM 对话模型")
 	}
 	modelName := cfg.LLMModel
 	if def, dErr := a.store.GetDefaultLLMModel(); dErr == nil && def != nil && strings.TrimSpace(def.Name) != "" {

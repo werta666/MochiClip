@@ -59,7 +59,7 @@ MochiClip 是一款面向创作者的桌面端 AI 短视频自动化创作与多
 - **Go**：1.26 或更高版本
 - **Node.js**：18 或更高版本（含 npm）
 - **Wails CLI**：v2（`go install github.com/wailsapp/wails/v2/cmd/wails@latest`）
-- **FFmpeg / FFprobe**：已加入系统 `PATH`，或置于本地 `bin/` 目录并在「偏好设置」中指定路径
+- **FFmpeg / FFprobe**：已加入系统 `PATH`，或置于本地 `bin/` 目录并在「设置」中指定路径
 - **浏览器**：本机已安装 Google Chrome 或 Chromium（用于网页动画渲染与多平台自动化发布）
 
 ## 快速启动
@@ -109,7 +109,7 @@ MochiClip/
 │   ├── src/
 │   │   ├── components/         # 通用组件与多模型/图文/预览面板
 │   │   ├── lib/                # 平台元数据定义
-│   │   ├── pages/              # 创作台、AI 生成、模板库、配音工坊、成片库、发布中心、偏好设置
+│   │   ├── pages/              # 创作台、AI 生成、模板库、配音工坊、成片库、发布中心、设置
 │   │   └── styles/             # 全局主题与样式变量
 │   └── wailsjs/                # Wails 前端运行时绑定
 ├── internal/

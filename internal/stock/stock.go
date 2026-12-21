@@ -233,7 +233,7 @@ func (c *Client) FetchMaterials(ctx context.Context, opts SearchOptions) ([]Mate
 	}
 
 	if len(chosen) == 0 {
-		return nil, errors.New("未找到可用素材：请配置 Pexels/Pixabay API Key 或在偏好设置中选择本地素材文件夹")
+		return nil, errors.New("未找到可用素材：请配置 Pexels/Pixabay API Key 或在设置中选择本地素材文件夹")
 	}
 	if len(chosen) > maxItems {
 		chosen = chosen[:maxItems]

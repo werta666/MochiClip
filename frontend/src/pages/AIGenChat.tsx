@@ -509,7 +509,7 @@ export function AIGenChat({ onGoSettings }: AIGenChatProps) {
     if (!api || submitting) return
     const trimmed = prompt.trim()
     if (!activeModel) {
-      setErrorMsg(`请先在「偏好设置 → AI 模型」配置${mode === 'image' ? '生图' : '视频'}模型`)
+      setErrorMsg(`请先在「设置 → AI 模型」配置${mode === 'image' ? '生图' : '视频'}模型`)
       return
     }
     if (!trimmed) {

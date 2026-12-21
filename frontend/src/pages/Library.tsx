@@ -151,23 +151,23 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => app()?.OpenOutputsDir()}
-            className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+            className="apple-btn-secondary flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
             title="在资源管理器打开成品总目录"
           >
             <FolderOpen className="h-3.5 w-3.5" />
             打开成品目录
           </button>
 
-          <div className="inline-flex rounded-xl bg-[var(--bg-input)] p-1 text-[12.5px]">
+          <div className="inline-flex shrink-0 rounded-xl bg-[var(--bg-input)] p-1 text-[12px]">
             <button
               type="button"
               onClick={() => setTab('videos')}
-              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-medium transition-colors ${
-                tab === 'videos' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] shadow-xs' : 'text-[var(--ink-secondary)]'
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-medium transition-colors ${
+                tab === 'videos' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'
               }`}
             >
               <Film className="h-3.5 w-3.5" />
@@ -176,8 +176,8 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
             <button
               type="button"
               onClick={() => setTab('posts')}
-              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-medium transition-colors ${
-                tab === 'posts' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] shadow-xs' : 'text-[var(--ink-secondary)]'
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-medium transition-colors ${
+                tab === 'posts' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'
               }`}
             >
               <ImageIcon className="h-3.5 w-3.5" />
@@ -197,7 +197,7 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
             <div className="text-[12.5px] text-[var(--ink-secondary)]">在「创作台」选择任意视频模板一键自动剪辑</div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
             {videos.map((v) => (
               <div
                 key={v.id}
@@ -207,7 +207,7 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
                 onKeyDown={(e) => e.key === 'Enter' && openInspector(v)}
                 className="apple-card group cursor-pointer overflow-hidden text-left transition-colors hover:border-[var(--border-strong)]"
               >
-                <div className="relative aspect-[9/16] w-full overflow-hidden bg-black/80">
+                <div className="relative flex aspect-[9/14] max-h-[240px] w-full items-center justify-center overflow-hidden bg-black/80">
                   {v.thumbURL ? (
                     <img
                       src={v.thumbURL}
@@ -216,23 +216,23 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-white/30">
-                      <Film className="h-8 w-8" />
+                      <Film className="h-7 w-7" />
                     </div>
                   )}
-                  <span className="tabular-nums absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[10.5px] font-medium text-white">
+                  <span className="tabular-nums absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
                     {formatDuration(v.durationSec)}
                   </span>
-                  <span className="absolute left-2 top-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/95">
+                  <span className="absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[9.5px] font-medium text-white/95">
                     {v.aspect}
                   </span>
                 </div>
-                <div className="p-3">
-                  <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-[var(--ink-primary)]">
+                <div className="p-2.5">
+                  <div className="line-clamp-1 text-[12px] font-medium leading-snug text-[var(--ink-primary)]" title={v.douyinTitle || v.topic}>
                     {v.douyinTitle || v.topic}
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <span className="tabular-nums text-[11px] text-[var(--ink-tertiary)]">
-                      {v.createdAt.slice(0, 16).replace('T', ' ')}
+                  <div className="mt-1 flex items-center justify-between gap-1.5">
+                    <span className="truncate tabular-nums text-[10.5px] text-[var(--ink-tertiary)]">
+                      {v.createdAt.slice(5, 16).replace('T', ' ')}
                     </span>
                     <button
                       type="button"
@@ -241,7 +241,7 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
                         app()?.OpenPathInExplorer(v.videoPath)
                       }}
                       title="打开所在文件夹"
-                      className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+                      className="flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
                     >
                       <FolderOpen className="h-3 w-3" />
                       打开
@@ -261,7 +261,7 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
           <div className="text-[12.5px] text-[var(--ink-secondary)]">前往「创作台 → 爆款图文工坊」用 Skill 生成图卡与文案</div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {posts.map((p) => (
             <div
               key={p.id}
@@ -271,7 +271,7 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
               onKeyDown={(e) => e.key === 'Enter' && setSelectedPost(p)}
               className="apple-card group cursor-pointer overflow-hidden text-left transition-colors hover:border-[var(--border-strong)]"
             >
-              <div className="relative aspect-[3/4] w-full overflow-hidden bg-[var(--bg-card-subtle)]">
+              <div className="relative aspect-[3/4] max-h-[220px] w-full overflow-hidden bg-[var(--bg-card-subtle)]">
                 {p.imageURLs?.[0] ? (
                   <img src={p.imageURLs[0]} alt={p.title} className="h-full w-full object-cover" />
                 ) : (

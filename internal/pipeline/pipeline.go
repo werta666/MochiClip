@@ -15,6 +15,7 @@ import (
 
 	"mochiclip/internal/editor"
 	"mochiclip/internal/imagegen"
+	"mochiclip/internal/jianying"
 	"mochiclip/internal/llm"
 	"mochiclip/internal/mediaagent"
 	"mochiclip/internal/stock"
@@ -25,6 +26,7 @@ import (
 
 type GenerateRequest struct {
 	TaskID           string          `json:"taskID"`
+	HistoryID        string          `json:"historyID"`
 	TemplateMode     string          `json:"templateMode"` // stock_mix | web_anim | static_audio
 	Topic            string          `json:"topic"`
 	Style            string          `json:"style"`
@@ -50,6 +52,7 @@ type GenerateRequest struct {
 
 	// Video & Edit options
 	Aspect               string `json:"aspect"`         // 9:16 | 16:9
+	EditEngine           string `json:"editEngine"`     // ffmpeg | jianying
 	MaterialSource       string `json:"materialSource"` // auto | stock | local | ai_video
 	LocalMaterialDir     string `json:"localMaterialDir"`
 	Transition           string `json:"transition"` // none | fade | dissolve | slideleft | wipeleft | zoomin
@@ -62,6 +65,7 @@ type GenerateRequest struct {
 	AnimStyle         string `json:"animStyle"` // pixel_city | minimal_line | kinetic_type | manim_board | orbital_flow | cyber_terminal | retro_vapor | data_cards | llm_custom
 	AnimSkillID       string `json:"animSkillID"`
 	SkillInstructions string `json:"skillInstructions"`
+	AIPageGenerate    bool   `json:"aiPageGenerate"`
 	CustomHTML        string `json:"customHTML"`
 	AnimFPS           int    `json:"animFPS"`
 
@@ -100,7 +104,7 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 
 	mediaEnv := editor.DetectEnvironment(cfg.FFmpegPath, cfg.FFprobePath)
 	if !mediaEnv.FFmpegFound {
-		return nil, errors.New("未检测到 FFmpeg：请在偏好设置点击「一键下载便携 FFmpeg」或指定路径")
+		return nil, errors.New("未检测到 FFmpeg：请在设置点击「一键下载便携 FFmpeg」或指定路径")
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(req.TemplateMode))
@@ -172,6 +176,7 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 	var voicePath string
 	var durationSec float64
 	var cues []tts.SubtitleCue
+	exactTiming := false
 
 	if audioMode == "file" {
 		extAudio := strings.TrimSpace(req.ExternalAudioPath)
@@ -224,6 +229,7 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 		voicePath = ttsRes.AudioPath
 		durationSec = ttsRes.DurationSec
 		cues = ttsRes.Cues
+		exactTiming = ttsRes.ExactTiming
 		if ttsRes.FallbackNote != "" {
 			report("tts", 26, ttsRes.FallbackNote)
 		}
@@ -236,7 +242,13 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 		if trimRes, tErr := editor.TrimSilence(ctx, mediaEnv.FFmpegPath, mediaEnv.FFprobePath, voicePath, trimmedPath, -32, 0.55, 0.15); tErr == nil && trimRes.SavedSec > 0.2 {
 			voicePath = trimRes.OutputPath
 			durationSec = trimRes.TrimmedDuration
-			if script != "" {
+			if exactTiming && len(cues) > 0 && len(trimRes.KeptRanges) > 0 {
+				kept := make([]tts.TimeRange, len(trimRes.KeptRanges))
+				for i, r := range trimRes.KeptRanges {
+					kept[i] = tts.TimeRange{Start: r.Start, End: r.End}
+				}
+				cues = tts.RemapCues(cues, kept, durationSec)
+			} else if script != "" {
 				cues = tts.AllocateCues(script, durationSec)
 			}
 			report("tts", 32, fmt.Sprintf("已自动剪去 %.1fs 静音气口（%d 处）", trimRes.SavedSec, trimRes.CutsCount))
@@ -299,13 +311,26 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 		}
 		w, h = animW, animH
 		htmlContent := strings.TrimSpace(req.CustomHTML)
-		if htmlContent == "" && req.AnimStyle == "llm_custom" {
-			report("stock", 46, "正在由 LLM 生成原创网页动画代码…")
-			if client := resolveDefaultLLMClient(st, cfg); client != nil {
-				if genHTML, err := client.GenerateWebAnimationHTML(ctx, req.Topic, req.AnimStyle, script, req.SkillInstructions, animW, animH, durationSec); err == nil {
-					htmlContent = genHTML
-				}
+		aiPageGen := req.AIPageGenerate || req.AnimStyle == "llm_custom"
+		if htmlContent == "" && aiPageGen {
+			report("stock", 46, "正在按音频时间轴与所选 Skill 生成定制页面…")
+			client := resolveDefaultLLMClient(st, cfg)
+			if client == nil {
+				return nil, errors.New("页面生成内容已开启，请先在设置添加并启用一个 LLM 对话模型")
 			}
+			segCues := cues
+			if len(segCues) == 0 && script != "" {
+				segCues = tts.AllocateCues(script, durationSec)
+			}
+			timedSegs := make([]llm.TimedSegment, 0, len(segCues))
+			for _, c := range segCues {
+				timedSegs = append(timedSegs, llm.TimedSegment{StartSec: c.StartSec, EndSec: c.EndSec, Text: c.Text})
+			}
+			genHTML, err := client.GenerateWebAnimationHTML(ctx, firstNonEmpty(req.Topic, dyTitle), req.AnimStyle, script, req.SkillInstructions, timedSegs, animW, animH, durationSec)
+			if err != nil {
+				return nil, fmt.Errorf("AI 生成定制动画页面失败: %w", err)
+			}
+			htmlContent = genHTML
 		}
 		if htmlContent == "" {
 			lines := tts.SplitIntoSentences(script)
@@ -395,6 +420,29 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 				imgPath = picked
 			}
 		}
+		if strings.EqualFold(strings.TrimSpace(req.EditEngine), "jianying") {
+			report("render", 70, "正在导出可编辑剪映草稿…")
+			persistedImg := imgPath
+			if strings.HasPrefix(strings.ToLower(imgPath), strings.ToLower(workDir)) {
+				dstImg := filepath.Join(outDir, "assets", filepath.Base(imgPath))
+				_ = os.MkdirAll(filepath.Dir(dstImg), 0o755)
+				if copyFile(imgPath, dstImg) == nil {
+					persistedImg = dstImg
+				}
+			}
+			jyRes, jErr := exportPipelineJianyingDraft(cfg, mediaEnv.FFprobePath, req, outDir, firstNonEmpty(req.Topic, "音频成片"), w, h,
+				[]jianying.DraftMediaClip{{Path: persistedImg, IsImage: true, DurationSec: durationSec, Width: w, Height: h}},
+				voicePath, durationSec, cues)
+			if jErr != nil {
+				return nil, fmt.Errorf("导出剪映草稿失败: %w", jErr)
+			}
+			encoderUsed = "jianying_draft"
+			outPath = ""
+			thumbPath = persistedImg
+			subPath = jyRes.DraftPath
+			finalMsg := fmt.Sprintf("剪映草稿已生成：%s（打开剪映即可精剪）", jyRes.DraftName)
+			return finalizeJianyingRecord(st, outDir, workDir, videoID, taskID, mode, firstNonEmpty(req.Topic, "音频成片"), script, scenes, dyTitle, dyTags, xhsTitle, xhsBody, xhsTags, durationSec, w, h, aspect, thumbPath, jyRes.DraftPath, now, finalMsg, emit)
+		}
 		res, err := editor.RenderStaticAudioVideo(ctx, editor.StaticVideoRequest{
 			FFmpegPath:   mediaEnv.FFmpegPath,
 			FFprobePath:  mediaEnv.FFprobePath,
@@ -433,7 +481,7 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 				mdl, mErr = st.GetDefaultMediaModel("video")
 			}
 			if mErr != nil || mdl == nil {
-				return nil, errors.New("未找到可用的 AI 视频生成模型，请在偏好设置添加")
+				return nil, errors.New("未找到可用的 AI 视频生成模型，请在设置添加")
 			}
 			execAgent := buildMediaExecutor(st, cfg, mdl.AgentLLMModelID)
 			clipDur := req.VideoClipDurationSec
@@ -544,6 +592,35 @@ func Run(ctx context.Context, st *store.Store, cfg store.AppSettings, req Genera
 			clips = editor.PlanClips(durationSec, matItems, 4.5)
 		}
 		report("stock", 60, fmt.Sprintf("素材准备完成：%d 段素材 · %d 个分镜", len(matItems), len(clips)))
+
+		if strings.EqualFold(strings.TrimSpace(req.EditEngine), "jianying") {
+			report("render", 70, "正在导出可编辑剪映草稿…")
+			jyClips := make([]jianying.DraftMediaClip, 0, len(clips))
+			assetsDir := filepath.Join(outDir, "assets")
+			_ = os.MkdirAll(assetsDir, 0o755)
+			for idx, cl := range clips {
+				src := cl.MaterialPath
+				if strings.HasPrefix(strings.ToLower(src), strings.ToLower(workDir)) {
+					dst := filepath.Join(assetsDir, fmt.Sprintf("clip_%02d%s", idx+1, filepath.Ext(src)))
+					if copyFile(src, dst) == nil {
+						src = dst
+					}
+				}
+				jyClips = append(jyClips, jianying.DraftMediaClip{
+					Path:        src,
+					IsImage:     cl.IsImage,
+					DurationSec: cl.DurationSec,
+					Width:       w,
+					Height:      h,
+				})
+			}
+			jyRes, jErr := exportPipelineJianyingDraft(cfg, mediaEnv.FFprobePath, req, outDir, firstNonEmpty(req.Topic, "混剪成片"), w, h, jyClips, voicePath, durationSec, cues)
+			if jErr != nil {
+				return nil, fmt.Errorf("导出剪映草稿失败: %w", jErr)
+			}
+			finalMsg := fmt.Sprintf("剪映草稿已生成：%s（打开剪映即可精剪）", jyRes.DraftName)
+			return finalizeJianyingRecord(st, outDir, workDir, videoID, taskID, mode, firstNonEmpty(req.Topic, "混剪成片"), script, scenes, dyTitle, dyTags, xhsTitle, xhsBody, xhsTags, durationSec, w, h, aspect, "", jyRes.DraftPath, now, finalMsg, emit)
+		}
 
 		res, err := editor.RenderVideo(ctx, editor.RenderRequest{
 			FFmpegPath:    mediaEnv.FFmpegPath,
@@ -752,4 +829,125 @@ func buildMediaExecutor(st *store.Store, cfg store.AppSettings, agentLLMModelID 
 		})
 	}
 	return mediaagent.NewExecutor(lc, nil)
+}
+
+func exportPipelineJianyingDraft(cfg store.AppSettings, ffprobePath string, req GenerateRequest, outDir, topic string, w, h int, clips []jianying.DraftMediaClip, voicePath string, durationSec float64, cues []tts.SubtitleCue) (*jianying.ExportDraftResult, error) {
+	var voiceTrack *jianying.DraftAudioTrack
+	if strings.TrimSpace(voicePath) != "" {
+		persistedVoice := voicePath
+		ext := filepath.Ext(voicePath)
+		if ext == "" {
+			ext = ".mp3"
+		}
+		dst := filepath.Join(outDir, "voice"+ext)
+		if copyFile(voicePath, dst) == nil {
+			persistedVoice = dst
+		}
+		voiceTrack = &jianying.DraftAudioTrack{
+			Path:        persistedVoice,
+			DurationSec: durationSec,
+			Volume:      1.0,
+			Name:        "AI配音",
+		}
+	}
+	var bgmTrack *jianying.DraftAudioTrack
+	if strings.TrimSpace(req.BGMPath) != "" {
+		vol := req.BGMVolume
+		if vol <= 0 {
+			vol = 0.2
+		}
+		bgmTrack = &jianying.DraftAudioTrack{
+			Path:   req.BGMPath,
+			Volume: vol,
+			Name:   filepath.Base(req.BGMPath),
+		}
+	}
+	subs := make([]jianying.DraftSubtitleLine, 0, len(cues))
+	if req.SubtitleEnabled {
+		for _, c := range cues {
+			subs = append(subs, jianying.DraftSubtitleLine{
+				Text:     c.Text,
+				StartSec: c.StartSec,
+				EndSec:   c.EndSec,
+			})
+		}
+	}
+	draftName := fmt.Sprintf("MochiClip_%s_%s", sanitizeFolderSlug(topic, 16), time.Now().Format("0102_150405"))
+	return jianying.ExportDraft(jianying.ExportDraftRequest{
+		RootDir:     cfg.JianyingDraftDir,
+		DraftName:   draftName,
+		Width:       w,
+		Height:      h,
+		FPS:         30,
+		Overwrite:   true,
+		VideoClips:  clips,
+		VoiceAudio:  voiceTrack,
+		BGMAudio:    bgmTrack,
+		Subtitles:   subs,
+		FFprobePath: ffprobePath,
+	})
+}
+
+func finalizeJianyingRecord(
+	st *store.Store,
+	outDir, workDir, videoID, taskID, mode, topic, script string,
+	scenes []llm.ScenePlan,
+	dyTitle string, dyTags []string,
+	xhsTitle, xhsBody string, xhsTags []string,
+	durationSec float64, w, h int, aspect, thumbPath, draftPath string,
+	now time.Time, msg string,
+	emit func(ProgressEvent),
+) (*store.VideoRecord, error) {
+	createdAt := now.Format(time.RFC3339)
+	meta := map[string]any{
+		"id":           videoID,
+		"topic":        topic,
+		"templateMode": mode,
+		"editEngine":   "jianying",
+		"draftPath":    draftPath,
+		"script":       script,
+		"durationSec":  durationSec,
+		"createdAt":    createdAt,
+	}
+	if b, err := json.MarshalIndent(meta, "", "  "); err == nil {
+		_ = os.WriteFile(filepath.Join(outDir, "metadata.json"), b, 0o644)
+	}
+	scenesJSON, _ := json.Marshal(scenes)
+	dyTagsJSON, _ := json.Marshal(dyTags)
+	xhsTagsJSON, _ := json.Marshal(xhsTags)
+	rec := store.VideoRecord{
+		ID:           videoID,
+		Topic:        topic + " [剪映草稿]",
+		Script:       script,
+		ScenesJSON:   string(scenesJSON),
+		DouyinTitle:  firstNonEmpty(dyTitle, topic),
+		DouyinTags:   string(dyTagsJSON),
+		XHSTitle:     firstNonEmpty(xhsTitle, topic),
+		XHSBody:      xhsBody,
+		XHSTags:      string(xhsTagsJSON),
+		VideoPath:    "",
+		ThumbPath:    thumbPath,
+		SubtitlePath: draftPath,
+		DurationSec:  durationSec,
+		Width:        w,
+		Height:       h,
+		Aspect:       aspect,
+		Status:       "jianying_draft",
+		CreatedAt:    createdAt,
+	}
+	if st != nil {
+		_ = st.UpsertVideo(rec)
+	}
+	_ = os.RemoveAll(workDir)
+	if emit != nil {
+		emit(ProgressEvent{
+			TaskID:  taskID,
+			Stage:   "done",
+			Percent: 100,
+			Message: msg,
+			Status:  "success",
+			VideoID: videoID,
+		})
+	}
+	return &rec, nil
 }

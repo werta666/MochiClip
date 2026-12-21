@@ -38,7 +38,7 @@ $synth.Speak($env:MOCHI_TTS_TEXT)
 $synth.Dispose()
 `
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psScript)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.Env = append(os.Environ(),
 		"MOCHI_TTS_HINT="+voiceHint,
 		"MOCHI_TTS_RATE="+strconv.Itoa(rateVal),

@@ -57,4 +57,7 @@ func TestBuildFFmpegArgsUsesRelativeASS(t *testing.T) {
 	if !strings.Contains(joined, "zoompan=") {
 		t.Fatalf("expected Ken Burns zoompan for image clip: %s", joined)
 	}
+	if !strings.Contains(joined, "normalize=0") || !strings.Contains(joined, "alimiter=limit=0.95") {
+		t.Fatalf("expected BGM amix normalize=0 and alimiter=limit=0.95 in args: %s", joined)
+	}
 }

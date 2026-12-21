@@ -104,25 +104,38 @@ func splitLongClause(s string, maxRunes int) []string {
 	return out
 }
 
-// AllocateCues distributes totalDuration proportionally across sentences based on character count.
+// TimeRange represents a kept [Start, End] span in seconds on the original audio timeline.
+type TimeRange struct {
+	Start float64
+	End   float64
+}
+
+// AllocateCues distributes totalDuration across sentences using spoken-syllable and punctuation-pause weights.
 func AllocateCues(text string, totalDuration float64) []SubtitleCue {
 	sentences := SplitIntoSentences(text)
 	if len(sentences) == 0 || totalDuration <= 0 {
 		return nil
 	}
-	weights := make([]float64, len(sentences))
+	speakWeights := make([]float64, len(sentences))
+	pauseWeights := make([]float64, len(sentences))
 	var sum float64
 	for i, s := range sentences {
-		w := float64(max(1, spokenWeight(s)))
-		weights[i] = w
-		sum += w
+		sw, pw := cueWeights(s)
+		if i == len(sentences)-1 {
+			pw = 0
+		}
+		speakWeights[i] = sw
+		pauseWeights[i] = pw
+		sum += sw + pw
 	}
 
 	cues := make([]SubtitleCue, 0, len(sentences))
 	cursor := 0.0
 	for i, s := range sentences {
-		dur := totalDuration * (weights[i] / sum)
-		end := cursor + dur
+		totalW := speakWeights[i] + pauseWeights[i]
+		slotDur := totalDuration * (totalW / sum)
+		speakDur := slotDur * (speakWeights[i] / totalW)
+		end := cursor + speakDur
 		if i == len(sentences)-1 {
 			end = totalDuration
 		}
@@ -136,20 +149,100 @@ func AllocateCues(text string, totalDuration float64) []SubtitleCue {
 			EndSec:   end,
 			Text:     display,
 		})
-		cursor = end
+		cursor += slotDur
 	}
 	return cues
 }
 
-func spokenWeight(s string) int {
-	n := 0
-	for _, r := range s {
-		if unicode.IsSpace(r) || unicode.IsPunct(r) {
+// RemapCues projects original word-level cue timestamps onto the trimmed timeline defined by kept ranges.
+func RemapCues(cues []SubtitleCue, kept []TimeRange, trimmedDur float64) []SubtitleCue {
+	if len(cues) == 0 || len(kept) == 0 {
+		return cues
+	}
+	offsets := make([]float64, len(kept))
+	totalKept := 0.0
+	for i, seg := range kept {
+		offsets[i] = totalKept
+		if seg.End > seg.Start {
+			totalKept += seg.End - seg.Start
+		}
+	}
+	mapTime := func(t float64) float64 {
+		if t <= kept[0].Start {
+			return 0
+		}
+		for i, seg := range kept {
+			if t <= seg.End {
+				if t < seg.Start {
+					return offsets[i]
+				}
+				return offsets[i] + (t - seg.Start)
+			}
+		}
+		return totalKept
+	}
+
+	limit := totalKept
+	if trimmedDur > 0 && trimmedDur < limit {
+		limit = trimmedDur
+	}
+	out := make([]SubtitleCue, 0, len(cues))
+	for _, c := range cues {
+		s := mapTime(c.StartSec)
+		e := mapTime(c.EndSec)
+		if s > limit {
+			s = limit
+		}
+		if e > limit {
+			e = limit
+		}
+		if e <= s+0.04 {
+			e = min(limit, s+0.08)
+		}
+		if e <= s {
 			continue
 		}
-		n++
+		out = append(out, SubtitleCue{
+			StartSec: s,
+			EndSec:   e,
+			Text:     c.Text,
+		})
 	}
-	return n
+	return out
+}
+
+func cueWeights(s string) (speak, pause float64) {
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		switch r {
+		case '。', '！', '？', '；', '!', '?', ';':
+			pause += 2.4
+		case '，', ',':
+			pause += 1.2
+		case '、', '：', ':':
+			pause += 0.7
+		default:
+			if unicode.IsPunct(r) {
+				continue
+			}
+			switch {
+			case r > 0x2E80:
+				speak += 1.0
+			case r >= '0' && r <= '9':
+				speak += 0.95
+			case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+				speak += 0.45
+			default:
+				speak += 0.7
+			}
+		}
+	}
+	if speak < 1.0 {
+		speak = 1.0
+	}
+	return speak, pause
 }
 
 // SafeZoneMargins computes ASS MarginL, MarginR, MarginV matching platform UI overlays.

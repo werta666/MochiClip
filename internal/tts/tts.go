@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mochiclip/internal/jianying"
 )
 
 type VoiceOption struct {
@@ -24,7 +26,7 @@ type VoiceOption struct {
 }
 
 func DefaultVoices() []VoiceOption {
-	return []VoiceOption{
+	voices := []VoiceOption{
 		// 普通话主力角色
 		{ID: "zh-CN-XiaoxiaoNeural", Name: "晓晓 · 温暖自然女声（全能推荐）", Language: "zh-CN", Gender: "Female", Style: "温暖 / 亲和 / 情感", Provider: "edge"},
 		{ID: "zh-CN-YunxiNeural", Name: "云希 · 阳光少年男声（故事/科普）", Language: "zh-CN", Gender: "Male", Style: "活泼 / 阳光 / 叙事", Provider: "edge"},
@@ -53,10 +55,21 @@ func DefaultVoices() []VoiceOption {
 		{ID: "Microsoft Huihui Desktop", Name: "慧慧 · Windows 本地离线中文", Language: "zh-CN", Gender: "Female", Style: "离线 / 零网络", Provider: "local_sapi"},
 		{ID: "Microsoft Zira Desktop", Name: "Zira · Windows 本地离线英文", Language: "en-US", Gender: "Female", Style: "离线 / 零网络", Provider: "local_sapi"},
 	}
+	for _, s := range jianying.PopularSpeakers() {
+		voices = append(voices, VoiceOption{
+			ID:       s.ID,
+			Name:     s.Name,
+			Language: s.Language,
+			Gender:   s.Gender,
+			Style:    s.Style,
+			Provider: "jianying_sami",
+		})
+	}
+	return voices
 }
 
 type SynthesizeOptions struct {
-	Provider             string // edge | openai | local_sapi | custom_http
+	Provider             string // edge | jianying_sami | openai | local_sapi | custom_http
 	Text                 string
 	Voice                string
 	Rate                 string // e.g. "+0%", "+15%", "-10%"
@@ -64,6 +77,9 @@ type SynthesizeOptions struct {
 	EdgeChromiumVersion  string
 	ProxyURL             string
 	OutPath              string
+	JianyingDeviceID     string
+	JianyingIID          string
+	FFmpegPath           string
 	OpenAIBaseURL        string
 	OpenAIAPIKey         string
 	OpenAIModel          string
@@ -78,6 +94,7 @@ type Result struct {
 	AudioPath    string        `json:"audioPath"`
 	DurationSec  float64       `json:"durationSec"`
 	Cues         []SubtitleCue `json:"cues"`
+	ExactTiming  bool          `json:"exactTiming"`
 	ProviderUsed string        `json:"providerUsed"`
 	FallbackNote string        `json:"fallbackNote"`
 }
@@ -106,6 +123,8 @@ func Synthesize(ctx context.Context, opts SynthesizeOptions) (*Result, error) {
 	fallbackNote := ""
 
 	switch provider {
+	case "jianying_sami":
+		audioBytes, exactCues, providerUsed, fallbackNote, err = synthesizeJianyingOrFallback(ctx, text, opts)
 	case "openai":
 		audioBytes, err = synthesizeOpenAI(ctx, text, opts)
 	case "local_sapi":
@@ -136,6 +155,8 @@ func Synthesize(ctx context.Context, opts SynthesizeOptions) (*Result, error) {
 	// If bytes start with RIFF WAV header, ensure .wav extension so browsers/FFmpeg recognize cleanly.
 	if len(audioBytes) >= 4 && string(audioBytes[:4]) == "RIFF" && strings.EqualFold(filepath.Ext(outPath), ".mp3") {
 		outPath = strings.TrimSuffix(outPath, filepath.Ext(outPath)) + ".wav"
+	} else if len(audioBytes) >= 4 && string(audioBytes[:4]) == "OggS" && strings.EqualFold(filepath.Ext(outPath), ".mp3") {
+		outPath = strings.TrimSuffix(outPath, filepath.Ext(outPath)) + ".ogg"
 	}
 	if err := os.WriteFile(outPath, audioBytes, 0o644); err != nil {
 		return nil, err
@@ -160,7 +181,8 @@ func Synthesize(ctx context.Context, opts SynthesizeOptions) (*Result, error) {
 	}
 
 	cues := exactCues
-	if len(cues) == 0 {
+	hasExact := len(cues) > 0
+	if !hasExact {
 		cues = AllocateCues(text, dur)
 	}
 
@@ -168,6 +190,7 @@ func Synthesize(ctx context.Context, opts SynthesizeOptions) (*Result, error) {
 		AudioPath:    outPath,
 		DurationSec:  dur,
 		Cues:         cues,
+		ExactTiming:  hasExact,
 		ProviderUsed: providerUsed,
 		FallbackNote: fallbackNote,
 	}, nil
@@ -218,6 +241,49 @@ func synthesizeOpenAI(ctx context.Context, text string, opts SynthesizeOptions) 
 		return nil, fmt.Errorf("OpenAI TTS HTTP %d: %s", resp.StatusCode, string(data))
 	}
 	return data, nil
+}
+
+func synthesizeJianyingOrFallback(ctx context.Context, text string, opts SynthesizeOptions) ([]byte, []SubtitleCue, string, string, error) {
+	tmpOut := opts.OutPath + ".sami.mp3"
+	if strings.EqualFold(filepath.Ext(opts.OutPath), ".wav") {
+		tmpOut = opts.OutPath + ".sami.wav"
+	}
+	defer os.Remove(tmpOut)
+
+	samiRes, samiErr := jianying.SynthesizeSAMI(ctx, jianying.SAMIRequest{
+		Text:       text,
+		Speaker:    opts.Voice,
+		DeviceID:   opts.JianyingDeviceID,
+		IID:        opts.JianyingIID,
+		OutPath:    tmpOut,
+		FFmpegPath: opts.FFmpegPath,
+	})
+	if samiErr == nil && samiRes != nil {
+		b, rErr := os.ReadFile(samiRes.AudioPath)
+		if rErr == nil && len(b) > 0 {
+			return b, nil, "jianying_sami", "", nil
+		}
+		samiErr = rErr
+	}
+
+	// Clean fallback to Edge-TTS when device_id/iid missing or SAMI unreachable.
+	edgeOpts := opts
+	edgeOpts.Provider = "edge"
+	if strings.Contains(strings.ToLower(opts.Voice), "male") && !strings.Contains(strings.ToLower(opts.Voice), "female") {
+		edgeOpts.Voice = "zh-CN-YunxiNeural"
+	} else {
+		edgeOpts.Voice = "zh-CN-XiaoxiaoNeural"
+	}
+	audioBytes, exactCues, edgeErr := synthesizeEdgeNative(ctx, text, edgeOpts)
+	if edgeErr == nil {
+		return audioBytes, exactCues, "edge", fmt.Sprintf("剪映 SAMI 暂不可用（%v），已自动切换 Edge-TTS (%s)", samiErr, edgeOpts.Voice), nil
+	}
+	if opts.AllowOfflineFallback {
+		if sapiBytes, sapiErr := synthesizeLocalSAPI(ctx, text, opts); sapiErr == nil {
+			return sapiBytes, nil, "local_sapi", "剪映 SAMI 与 Edge-TTS 暂不可用，已自动切换 Windows 本地离线语音", nil
+		}
+	}
+	return nil, nil, "jianying_sami", "", fmt.Errorf("剪映 SAMI 失败 (%v)，回退 Edge-TTS 也失败 (%v)", samiErr, edgeErr)
 }
 
 // synthesizeCustomHTTP posts JSON {"text","voice","rate"} to a local/self-hosted TTS server (e.g. GPT-SoVITS / FishAudio / CosyVoice).

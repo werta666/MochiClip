@@ -120,14 +120,14 @@ func RenderStaticAudioVideo(ctx context.Context, req StaticVideoRequest, onProgr
 	if bgmIdx >= 0 {
 		vol := req.BGMVolume
 		if vol <= 0 || vol > 1 {
-			vol = 0.14
+			vol = 0.28
 		}
 		fadeStart := max(0, req.DurationSec-2.0)
 		filters = append(filters,
 			"[1:a]dynaudnorm=f=150:g=15,asplit=2[va_mix][va_sc]",
 			fmt.Sprintf("[%d:a]volume=%.2f,afade=t=out:st=%.2f:d=2.0[ba]", bgmIdx, vol, fadeStart),
-			"[ba][va_sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=280[bduck]",
-			"[va_mix][bduck]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+			"[ba][va_sc]sidechaincompress=threshold=0.08:ratio=2.5:attack=60:release=350[bduck]",
+			"[va_mix][bduck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]",
 		)
 		aOut = "[aout]"
 	} else {

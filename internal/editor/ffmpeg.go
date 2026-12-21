@@ -380,14 +380,14 @@ func BuildFFmpegArgs(req RenderRequest, encoder string) []string {
 	if bgmIdx >= 0 {
 		vol := req.BGMVolume
 		if vol <= 0 || vol > 1 {
-			vol = 0.14
+			vol = 0.28
 		}
 		fadeStart := max(0, req.DurationSec-2.0)
 		filters = append(filters,
 			fmt.Sprintf("[%d:a]dynaudnorm=f=150:g=15,asplit=2[va_mix][va_sc]", voiceIdx),
 			fmt.Sprintf("[%d:a]volume=%.2f,afade=t=out:st=%.2f:d=2.0[ba]", bgmIdx, vol, fadeStart),
-			"[ba][va_sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=280[bduck]",
-			"[va_mix][bduck]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+			"[ba][va_sc]sidechaincompress=threshold=0.08:ratio=2.5:attack=60:release=350[bduck]",
+			"[va_mix][bduck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]",
 		)
 		audioOut = "[aout]"
 	} else {
@@ -448,7 +448,7 @@ func extractThumb(ctx context.Context, ffmpegPath, videoPath, thumbPath string, 
 // RenderVideo runs FFmpeg with live progress callbacks and extracts a poster thumbnail.
 func RenderVideo(ctx context.Context, req RenderRequest, onProgress func(pct float64, stage string)) (*RenderResult, error) {
 	if strings.TrimSpace(req.FFmpegPath) == "" {
-		return nil, errors.New("未找到 FFmpeg，请在偏好设置中一键下载或指定 ffmpeg.exe 路径")
+		return nil, errors.New("未找到 FFmpeg，请在设置中一键下载或指定 ffmpeg.exe 路径")
 	}
 	if len(req.Clips) == 0 {
 		return nil, errors.New("没有可用的视频分镜素材")

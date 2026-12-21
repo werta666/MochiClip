@@ -554,7 +554,7 @@ func mergeWordBoundaries(words []SubtitleCue) []SubtitleCue {
 			curStart = w.StartSec
 		}
 		gap := w.StartSec - curEnd
-		if curText.Len() > 0 && (gap > 0.45 || len([]rune(curText.String())) >= 13) {
+		if curText.Len() > 0 && (gap > 0.35 || len([]rune(curText.String())) >= 13) {
 			flush()
 			curStart = w.StartSec
 		}

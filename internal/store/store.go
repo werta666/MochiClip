@@ -72,6 +72,27 @@ type AppSettings struct {
 	DailyLimitPerAccount int    `json:"dailyLimitPerAccount"`
 	ProxyURL             string `json:"proxyURL"`
 
+	// Jianying Draft Export
+	JianyingDraftDir string `json:"jianyingDraftDir"`
+	JianyingDeviceID string `json:"jianyingDeviceID"`
+	JianyingIID      string `json:"jianyingIID"`
+
+	// External Cover Skill Directory (HTML/Canvas render, zero image-gen API)
+	CoverSkillDir string `json:"coverSkillDir"`
+
+	// ASR (Speech-to-Text)
+	ASREngine      string `json:"asrEngine"`      // api | local_funasr | auto
+	ASRAPIURL      string `json:"asrAPIURL"`
+	ASRAPIKey      string `json:"asrAPIKey"`
+	ASRModel       string `json:"asrModel"`
+	ASRPythonPath  string `json:"asrPythonPath"`
+	ASRModelDir    string `json:"asrModelDir"`
+	ASRConcurrency int    `json:"asrConcurrency"`
+
+	// Local MCP HTTP Server
+	MCPHTTPEnabled bool `json:"mcpHTTPEnabled"`
+	MCPHTTPPort    int  `json:"mcpHTTPPort"`
+
 	// UI
 	Theme string `json:"theme"` // light | dark | system
 }
@@ -108,6 +129,13 @@ func DefaultSettings() AppSettings {
 		MinDelaySec:          45,
 		MaxDelaySec:          180,
 		DailyLimitPerAccount: 5,
+		ASREngine:            "api",
+		ASRAPIURL:            "https://api.siliconflow.cn/v1",
+		ASRModel:             "FunAudioLLM/SenseVoiceSmall",
+		ASRModelDir:          `C:\_asr_models`,
+		ASRConcurrency:       2,
+		MCPHTTPEnabled:       false,
+		MCPHTTPPort:          18765,
 		Theme:                "light",
 	}
 }
@@ -252,6 +280,7 @@ type TemplateConfig struct {
 	TemplateMode     string  `json:"templateMode"` // stock_mix | web_anim | static_audio
 	AnimStyle        string  `json:"animStyle"`
 	AnimSkillID      string  `json:"animSkillID"`
+	AIPageGenerate   bool    `json:"aiPageGenerate"`
 	CustomHTML       string  `json:"customHTML"`
 	StaticStyle      string  `json:"staticStyle"`
 	Transition       string  `json:"transition"`
@@ -662,6 +691,96 @@ CREATE TABLE IF NOT EXISTS ai_gen_messages (
 	error_msg TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ai_video_projects (
+	id TEXT PRIMARY KEY,
+	topic TEXT NOT NULL DEFAULT '',
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS creation_history (
+	id TEXT PRIMARY KEY,
+	mode TEXT NOT NULL DEFAULT 'stock_mix',
+	title TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'draft',
+	progress_pct INTEGER NOT NULL DEFAULT 0,
+	progress_note TEXT NOT NULL DEFAULT '',
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	output_video_id TEXT NOT NULL DEFAULT '',
+	output_path TEXT NOT NULL DEFAULT '',
+	thumb_path TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS video_analyses (
+	id TEXT PRIMARY KEY,
+	source_path TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	remake_enabled INTEGER NOT NULL DEFAULT 0,
+	remake_topic TEXT NOT NULL DEFAULT '',
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS viewpoint_libraries (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	positioning TEXT NOT NULL DEFAULT '',
+	boundaries TEXT NOT NULL DEFAULT '',
+	item_format TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS viewpoint_items (
+	id TEXT PRIMARY KEY,
+	library_id TEXT NOT NULL,
+	group_label TEXT NOT NULL DEFAULT '',
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL DEFAULT '',
+	content TEXT NOT NULL DEFAULT '',
+	hook TEXT NOT NULL DEFAULT '',
+	trivia TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	linked_video_id TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_viewpoint_items_lib ON viewpoint_items(library_id, group_label, sort_order);
+
+CREATE TABLE IF NOT EXISTS asr_jobs (
+	id TEXT PRIMARY KEY,
+	source_path TEXT NOT NULL DEFAULT '',
+	file_name TEXT NOT NULL DEFAULT '',
+	engine TEXT NOT NULL DEFAULT 'api',
+	model TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'queued',
+	progress_pct INTEGER NOT NULL DEFAULT 0,
+	duration_sec REAL NOT NULL DEFAULT 0,
+	transcript TEXT NOT NULL DEFAULT '',
+	srt_content TEXT NOT NULL DEFAULT '',
+	output_txt_path TEXT NOT NULL DEFAULT '',
+	output_srt_path TEXT NOT NULL DEFAULT '',
+	error_msg TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS bgm_tracks (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	category TEXT NOT NULL DEFAULT '通用',
+	file_path TEXT NOT NULL DEFAULT '',
+	duration_sec REAL NOT NULL DEFAULT 0,
+	size_bytes INTEGER NOT NULL DEFAULT 0,
+	tags TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT ''
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
@@ -715,14 +834,32 @@ CREATE TABLE IF NOT EXISTS ai_gen_messages (
 }
 
 func (s *Store) seedDefaultTemplates() error {
+	_, _ = s.db.Exec(`DELETE FROM templates WHERE id = 'tpl-pixel-story' AND is_builtin = 1`)
+
+	now := time.Now().Format(time.RFC3339)
+	minimalQuote := VideoTemplate{
+		ID: "tpl-minimal-bookquote", Name: "极简配图轻推语录", Category: "音频配图",
+		Description: "随机审美背景图 + 柔和缓推镜头 (Ken Burns) + 静音自动收紧 + 小红书安全区字幕",
+		AccentColor: "#0D9488", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
+		Config: TemplateConfig{
+			TemplateMode: "static_audio", StaticStyle: "ken_burns", Aspect: "9:16",
+			Voice: "zh-CN-XiaoxiaoNeural", Rate: "-5%", AutoTrimSilence: true,
+			BGMVolume: 0.28, SubtitleEnabled: true, SubtitleSize: 60, SubtitleColor: "#FFFFFF",
+			SubtitleSafeZone: "xiaohongshu", ScriptStyle: "故事叙事", TargetDuration: 35,
+		},
+	}
+
 	var count int
 	if err := s.db.QueryRow(`SELECT COUNT(1) FROM templates`).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {
+		var exists int
+		if err := s.db.QueryRow(`SELECT COUNT(1) FROM templates WHERE id = ?`, minimalQuote.ID).Scan(&exists); err == nil && exists == 0 {
+			_ = s.UpsertTemplate(minimalQuote)
+		}
 		return nil
 	}
-	now := time.Now().Format(time.RFC3339)
 	defaults := []VideoTemplate{
 		{
 			ID: "tpl-hot-drygoods", Name: "爆款干货语义混剪", Category: "素材混剪",
@@ -731,7 +868,7 @@ func (s *Store) seedDefaultTemplates() error {
 			Config: TemplateConfig{
 				TemplateMode: "stock_mix", Transition: "fade", Aspect: "9:16",
 				Voice: "zh-CN-XiaoxiaoNeural", Rate: "+5%", AutoTrimSilence: true,
-				BGMVolume: 0.14, SubtitleEnabled: true, SubtitleSize: 64, SubtitleColor: "#FFFFFF",
+				BGMVolume: 0.28, SubtitleEnabled: true, SubtitleSize: 64, SubtitleColor: "#FFFFFF",
 				SubtitleSafeZone: "douyin", ScriptStyle: "口播干货", TargetDuration: 45,
 			},
 		},
@@ -740,21 +877,10 @@ func (s *Store) seedDefaultTemplates() error {
 			Description: "深蓝数学黑板风 + 渐显坐标绘线与步骤节点 + 云扬专业播报",
 			AccentColor: "#0EA5E9", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
 			Config: TemplateConfig{
-				TemplateMode: "web_anim", AnimStyle: "manim_board", AnimSkillID: "manim-explainer-board",
+				TemplateMode: "web_anim", AnimStyle: "manim_board",
 				Aspect: "9:16", Voice: "zh-CN-YunyangNeural", Rate: "+0%", AutoTrimSilence: true,
-				BGMVolume: 0.10, SubtitleEnabled: true, SubtitleSize: 60, SubtitleColor: "#FFE066",
+				BGMVolume: 0.24, SubtitleEnabled: true, SubtitleSize: 60, SubtitleColor: "#FFE066",
 				SubtitleSafeZone: "douyin", ScriptStyle: "热门科普", TargetDuration: 45,
-			},
-		},
-		{
-			ID: "tpl-pixel-story", Name: "复古像素夜景故事", Category: "网页动画",
-			Description: "8-bit 霓虹星空与闪烁大楼 + 云希少年叙事 + 温柔治愈故事节奏",
-			AccentColor: "#8B5CF6", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
-			Config: TemplateConfig{
-				TemplateMode: "web_anim", AnimStyle: "pixel_city", AnimSkillID: "pixel-arcade-story",
-				Aspect: "9:16", Voice: "zh-CN-YunxiNeural", Rate: "-5%", AutoTrimSilence: false,
-				BGMVolume: 0.16, SubtitleEnabled: true, SubtitleSize: 62, SubtitleColor: "#FFFFFF",
-				SubtitleSafeZone: "xiaohongshu", ScriptStyle: "故事叙事", TargetDuration: 45,
 			},
 		},
 		{
@@ -762,9 +888,9 @@ func (s *Store) seedDefaultTemplates() error {
 			Description: "星轨流场粒子尾迹 + 极简居中语录 + 慢速治愈女声",
 			AccentColor: "#F59E0B", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
 			Config: TemplateConfig{
-				TemplateMode: "web_anim", AnimStyle: "orbital_flow", AnimSkillID: "algorithmic-flow-art",
+				TemplateMode: "web_anim", AnimStyle: "orbital_flow",
 				Aspect: "9:16", Voice: "zh-CN-XiaoxiaoNeural", Rate: "-10%", AutoTrimSilence: false,
-				BGMVolume: 0.18, SubtitleEnabled: true, SubtitleSize: 62, SubtitleColor: "#FFFFFF",
+				BGMVolume: 0.28, SubtitleEnabled: true, SubtitleSize: 62, SubtitleColor: "#FFFFFF",
 				SubtitleSafeZone: "xiaohongshu", ScriptStyle: "故事叙事", TargetDuration: 30,
 			},
 		},
@@ -773,9 +899,9 @@ func (s *Store) seedDefaultTemplates() error {
 			Description: "杂志级黑底大字节奏卡点 + 云健激昂解说 + 利落强钩子开场",
 			AccentColor: "#EF4444", IsBuiltin: true, CreatedAt: now, UpdatedAt: now,
 			Config: TemplateConfig{
-				TemplateMode: "web_anim", AnimStyle: "kinetic_type", AnimSkillID: "kinetic-editorial-type",
+				TemplateMode: "web_anim", AnimStyle: "kinetic_type",
 				Aspect: "9:16", Voice: "zh-CN-YunjianNeural", Rate: "+10%", AutoTrimSilence: true,
-				BGMVolume: 0.14, SubtitleEnabled: false, SubtitleSize: 64, SubtitleColor: "#FFFFFF",
+				BGMVolume: 0.28, SubtitleEnabled: false, SubtitleSize: 64, SubtitleColor: "#FFFFFF",
 				SubtitleSafeZone: "douyin", ScriptStyle: "口播干货", TargetDuration: 30,
 			},
 		},
@@ -786,10 +912,11 @@ func (s *Store) seedDefaultTemplates() error {
 			Config: TemplateConfig{
 				TemplateMode: "static_audio", StaticStyle: "vinyl_wave", Aspect: "9:16",
 				Voice: "en-US-EmmaMultilingualNeural", Rate: "-5%", AutoTrimSilence: true,
-				BGMVolume: 0.18, SubtitleEnabled: true, SubtitleSize: 58, SubtitleColor: "#FFFFFF",
+				BGMVolume: 0.28, SubtitleEnabled: true, SubtitleSize: 58, SubtitleColor: "#FFFFFF",
 				SubtitleSafeZone: "xiaohongshu", ScriptStyle: "种草安利", TargetDuration: 45,
 			},
 		},
+		minimalQuote,
 	}
 	for _, t := range defaults {
 		if err := s.UpsertTemplate(t); err != nil {
@@ -1626,6 +1753,27 @@ func (s *Store) GetSettings() (AppSettings, error) {
 	if def.VideoGenModel == "" {
 		def.VideoGenModel = "Wan-AI/Wan2.1-T2V-14B"
 	}
+	if def.ASREngine == "" {
+		def.ASREngine = "api"
+	}
+	if def.ASRAPIURL == "" {
+		def.ASRAPIURL = "https://api.siliconflow.cn/v1"
+	}
+	if def.ASRModel == "" {
+		def.ASRModel = "FunAudioLLM/SenseVoiceSmall"
+	}
+	if def.ASRModelDir == "" && runtime.GOOS == "windows" {
+		def.ASRModelDir = `C:\_asr_models`
+	}
+	if def.ASRConcurrency <= 0 {
+		def.ASRConcurrency = 2
+	}
+	if def.ASRConcurrency > 6 {
+		def.ASRConcurrency = 6
+	}
+	if def.MCPHTTPPort <= 0 {
+		def.MCPHTTPPort = 18765
+	}
 	return def, nil
 }
 
@@ -2216,5 +2364,712 @@ func (s *Store) UpdatePublishJobStatus(id, status, logText, screenshotPath, errM
 		status = ?, log_text = ?, screenshot_path = ?, error_msg = ?, updated_at = ?
 		WHERE id = ?`,
 		status, logText, screenshotPath, errMsg, now, id)
+	return err
+}
+
+// AIVideoProjectRow stores a serialized AI Video project so progress survives restarts and tab switches.
+type AIVideoProjectRow struct {
+	ID          string `json:"id"`
+	Topic       string `json:"topic"`
+	PayloadJSON string `json:"payloadJSON"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+func (s *Store) UpsertAIVideoProject(id, topic, payloadJSON string) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	_, err := s.db.Exec(`INSERT INTO ai_video_projects (id, topic, payload_json, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			topic = excluded.topic,
+			payload_json = excluded.payload_json,
+			updated_at = excluded.updated_at`,
+		id, topic, payloadJSON, now)
+	return err
+}
+
+func (s *Store) ListAIVideoProjects(limit int) ([]AIVideoProjectRow, error) {
+	if limit <= 0 {
+		limit = 30
+	}
+	rows, err := s.db.Query(`SELECT id, topic, payload_json, updated_at
+		FROM ai_video_projects ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AIVideoProjectRow
+	for rows.Next() {
+		var r AIVideoProjectRow
+		if err := rows.Scan(&r.ID, &r.Topic, &r.PayloadJSON, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteAIVideoProject(id string) error {
+	_, err := s.db.Exec(`DELETE FROM ai_video_projects WHERE id = ?`, id)
+	return err
+}
+
+// CreationHistoryRow tracks draft/running/completed/failed creation tasks across all Studio modes.
+type CreationHistoryRow struct {
+	ID            string `json:"id"`
+	Mode          string `json:"mode"`
+	Title         string `json:"title"`
+	Status        string `json:"status"`
+	ProgressPct   int    `json:"progressPct"`
+	ProgressNote  string `json:"progressNote"`
+	PayloadJSON   string `json:"payloadJSON"`
+	OutputVideoID string `json:"outputVideoID"`
+	OutputPath    string `json:"outputPath"`
+	ThumbPath     string `json:"thumbPath"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
+
+func (s *Store) UpsertCreationHistory(r CreationHistoryRow) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	if r.CreatedAt == "" {
+		r.CreatedAt = now
+	}
+	r.UpdatedAt = now
+	if r.Mode == "" {
+		r.Mode = "stock_mix"
+	}
+	if r.Status == "" {
+		r.Status = "draft"
+	}
+	if r.PayloadJSON == "" {
+		r.PayloadJSON = "{}"
+	}
+	_, err := s.db.Exec(`INSERT INTO creation_history (
+		id, mode, title, status, progress_pct, progress_note, payload_json,
+		output_video_id, output_path, thumb_path, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		mode = excluded.mode,
+		title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE creation_history.title END,
+		status = excluded.status,
+		progress_pct = excluded.progress_pct,
+		progress_note = excluded.progress_note,
+		payload_json = CASE WHEN excluded.payload_json <> '{}' THEN excluded.payload_json ELSE creation_history.payload_json END,
+		output_video_id = CASE WHEN excluded.output_video_id <> '' THEN excluded.output_video_id ELSE creation_history.output_video_id END,
+		output_path = CASE WHEN excluded.output_path <> '' THEN excluded.output_path ELSE creation_history.output_path END,
+		thumb_path = CASE WHEN excluded.thumb_path <> '' THEN excluded.thumb_path ELSE creation_history.thumb_path END,
+		updated_at = excluded.updated_at`,
+		r.ID, r.Mode, r.Title, r.Status, r.ProgressPct, r.ProgressNote, r.PayloadJSON,
+		r.OutputVideoID, r.OutputPath, r.ThumbPath, r.CreatedAt, r.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) UpdateCreationHistoryStatus(id, status string, pct int, note, outputVideoID, outputPath, thumbPath string) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	_, err := s.db.Exec(`UPDATE creation_history SET
+		status = ?,
+		progress_pct = ?,
+		progress_note = ?,
+		output_video_id = CASE WHEN ? <> '' THEN ? ELSE output_video_id END,
+		output_path = CASE WHEN ? <> '' THEN ? ELSE output_path END,
+		thumb_path = CASE WHEN ? <> '' THEN ? ELSE thumb_path END,
+		updated_at = ?
+		WHERE id = ?`,
+		status, pct, note,
+		outputVideoID, outputVideoID,
+		outputPath, outputPath,
+		thumbPath, thumbPath,
+		now, id,
+	)
+	return err
+}
+
+func (s *Store) ListCreationHistory(statusFilter, modeFilter string, limit int) ([]CreationHistoryRow, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var conds []string
+	var args []any
+	if statusFilter != "" && statusFilter != "all" {
+		conds = append(conds, "status = ?")
+		args = append(args, statusFilter)
+	}
+	if modeFilter != "" && modeFilter != "all" {
+		conds = append(conds, "mode = ?")
+		args = append(args, modeFilter)
+	}
+	query := `SELECT id, mode, title, status, progress_pct, progress_note, payload_json,
+		output_video_id, output_path, thumb_path, created_at, updated_at
+		FROM creation_history`
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	query += " ORDER BY updated_at DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CreationHistoryRow
+	for rows.Next() {
+		var r CreationHistoryRow
+		if err := rows.Scan(
+			&r.ID, &r.Mode, &r.Title, &r.Status, &r.ProgressPct, &r.ProgressNote, &r.PayloadJSON,
+			&r.OutputVideoID, &r.OutputPath, &r.ThumbPath, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetCreationHistory(id string) (*CreationHistoryRow, error) {
+	var r CreationHistoryRow
+	err := s.db.QueryRow(`SELECT id, mode, title, status, progress_pct, progress_note, payload_json,
+		output_video_id, output_path, thumb_path, created_at, updated_at
+		FROM creation_history WHERE id = ?`, id).Scan(
+		&r.ID, &r.Mode, &r.Title, &r.Status, &r.ProgressPct, &r.ProgressNote, &r.PayloadJSON,
+		&r.OutputVideoID, &r.OutputPath, &r.ThumbPath, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Store) DeleteCreationHistory(id string) error {
+	_, err := s.db.Exec(`DELETE FROM creation_history WHERE id = ?`, id)
+	return err
+}
+
+// VideoAnalysisRow stores a deconstructed reference video breakdown and optional AI clone blueprint JSON.
+type VideoAnalysisRow struct {
+	ID            string `json:"id"`
+	SourcePath    string `json:"sourcePath"`
+	Title         string `json:"title"`
+	RemakeEnabled bool   `json:"remakeEnabled"`
+	RemakeTopic   string `json:"remakeTopic"`
+	PayloadJSON   string `json:"payloadJSON"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
+
+func (s *Store) UpsertVideoAnalysis(r VideoAnalysisRow) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	if r.CreatedAt == "" {
+		r.CreatedAt = now
+	}
+	r.UpdatedAt = now
+	if r.PayloadJSON == "" {
+		r.PayloadJSON = "{}"
+	}
+	remakeInt := 0
+	if r.RemakeEnabled {
+		remakeInt = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO video_analyses (
+		id, source_path, title, remake_enabled, remake_topic, payload_json, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		source_path = excluded.source_path,
+		title = excluded.title,
+		remake_enabled = excluded.remake_enabled,
+		remake_topic = excluded.remake_topic,
+		payload_json = excluded.payload_json,
+		updated_at = excluded.updated_at`,
+		r.ID, r.SourcePath, r.Title, remakeInt, r.RemakeTopic, r.PayloadJSON, r.CreatedAt, r.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListVideoAnalyses(limit int) ([]VideoAnalysisRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`SELECT id, source_path, title, remake_enabled, remake_topic, payload_json, created_at, updated_at
+		FROM video_analyses ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VideoAnalysisRow
+	for rows.Next() {
+		var r VideoAnalysisRow
+		var remakeInt int
+		if err := rows.Scan(&r.ID, &r.SourcePath, &r.Title, &remakeInt, &r.RemakeTopic, &r.PayloadJSON, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.RemakeEnabled = remakeInt != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetVideoAnalysis(id string) (*VideoAnalysisRow, error) {
+	var r VideoAnalysisRow
+	var remakeInt int
+	err := s.db.QueryRow(`SELECT id, source_path, title, remake_enabled, remake_topic, payload_json, created_at, updated_at
+		FROM video_analyses WHERE id = ?`, id).Scan(
+		&r.ID, &r.SourcePath, &r.Title, &remakeInt, &r.RemakeTopic, &r.PayloadJSON, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	r.RemakeEnabled = remakeInt != 0
+	return &r, nil
+}
+
+func (s *Store) DeleteVideoAnalysis(id string) error {
+	_, err := s.db.Exec(`DELETE FROM video_analyses WHERE id = ?`, id)
+	return err
+}
+
+// Viewpoint Libraries & Items
+
+type ViewpointLibrary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Positioning string `json:"positioning"`
+	Boundaries  string `json:"boundaries"`
+	ItemFormat  string `json:"itemFormat"`
+	Description string `json:"description"`
+	ItemCount   int    `json:"itemCount"`
+	UsedCount   int    `json:"usedCount"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+type ViewpointItem struct {
+	ID            string `json:"id"`
+	LibraryID     string `json:"libraryID"`
+	GroupLabel    string `json:"groupLabel"`
+	SortOrder     int    `json:"sortOrder"`
+	Title         string `json:"title"`
+	Content       string `json:"content"`
+	Hook          string `json:"hook"`
+	Trivia        string `json:"trivia"`
+	Status        string `json:"status"` // pending | used
+	LinkedVideoID string `json:"linkedVideoID"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
+
+func (s *Store) UpsertViewpointLibrary(lib ViewpointLibrary) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	if lib.CreatedAt == "" {
+		lib.CreatedAt = now
+	}
+	lib.UpdatedAt = now
+	_, err := s.db.Exec(`INSERT INTO viewpoint_libraries (
+		id, name, positioning, boundaries, item_format, description, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		positioning = excluded.positioning,
+		boundaries = excluded.boundaries,
+		item_format = excluded.item_format,
+		description = excluded.description,
+		updated_at = excluded.updated_at`,
+		lib.ID, lib.Name, lib.Positioning, lib.Boundaries, lib.ItemFormat, lib.Description, lib.CreatedAt, lib.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListViewpointLibraries() ([]ViewpointLibrary, error) {
+	rows, err := s.db.Query(`SELECT
+		l.id, l.name, l.positioning, l.boundaries, l.item_format, l.description,
+		COUNT(i.id) AS item_count,
+		COALESCE(SUM(CASE WHEN i.status = 'used' THEN 1 ELSE 0 END), 0) AS used_count,
+		l.created_at, l.updated_at
+		FROM viewpoint_libraries l
+		LEFT JOIN viewpoint_items i ON i.library_id = l.id
+		GROUP BY l.id
+		ORDER BY l.updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ViewpointLibrary, 0)
+	for rows.Next() {
+		var lib ViewpointLibrary
+		if err := rows.Scan(
+			&lib.ID, &lib.Name, &lib.Positioning, &lib.Boundaries, &lib.ItemFormat, &lib.Description,
+			&lib.ItemCount, &lib.UsedCount, &lib.CreatedAt, &lib.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, lib)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetViewpointLibrary(id string) (*ViewpointLibrary, error) {
+	var lib ViewpointLibrary
+	err := s.db.QueryRow(`SELECT
+		l.id, l.name, l.positioning, l.boundaries, l.item_format, l.description,
+		COUNT(i.id) AS item_count,
+		COALESCE(SUM(CASE WHEN i.status = 'used' THEN 1 ELSE 0 END), 0) AS used_count,
+		l.created_at, l.updated_at
+		FROM viewpoint_libraries l
+		LEFT JOIN viewpoint_items i ON i.library_id = l.id
+		WHERE l.id = ?
+		GROUP BY l.id`, id).Scan(
+		&lib.ID, &lib.Name, &lib.Positioning, &lib.Boundaries, &lib.ItemFormat, &lib.Description,
+		&lib.ItemCount, &lib.UsedCount, &lib.CreatedAt, &lib.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &lib, nil
+}
+
+func (s *Store) DeleteViewpointLibrary(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM viewpoint_items WHERE library_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM viewpoint_libraries WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) UpsertViewpointItem(it ViewpointItem) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	if it.CreatedAt == "" {
+		it.CreatedAt = now
+	}
+	it.UpdatedAt = now
+	if it.Status != "used" {
+		it.Status = "pending"
+	}
+	_, err := s.db.Exec(`INSERT INTO viewpoint_items (
+		id, library_id, group_label, sort_order, title, content, hook, trivia, status, linked_video_id, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		library_id = excluded.library_id,
+		group_label = excluded.group_label,
+		sort_order = excluded.sort_order,
+		title = excluded.title,
+		content = excluded.content,
+		hook = excluded.hook,
+		trivia = excluded.trivia,
+		status = excluded.status,
+		linked_video_id = excluded.linked_video_id,
+		updated_at = excluded.updated_at`,
+		it.ID, it.LibraryID, it.GroupLabel, it.SortOrder, it.Title, it.Content, it.Hook, it.Trivia, it.Status, it.LinkedVideoID, it.CreatedAt, it.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) BatchInsertViewpointItems(items []ViewpointItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.Prepare(`INSERT INTO viewpoint_items (
+		id, library_id, group_label, sort_order, title, content, hook, trivia, status, linked_video_id, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		library_id = excluded.library_id,
+		group_label = excluded.group_label,
+		sort_order = excluded.sort_order,
+		title = excluded.title,
+		content = excluded.content,
+		hook = excluded.hook,
+		trivia = excluded.trivia,
+		status = excluded.status,
+		linked_video_id = excluded.linked_video_id,
+		updated_at = excluded.updated_at`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().Format(time.RFC3339Nano)
+	for _, it := range items {
+		created := it.CreatedAt
+		if created == "" {
+			created = now
+		}
+		status := it.Status
+		if status != "used" {
+			status = "pending"
+		}
+		if _, err := stmt.Exec(
+			it.ID, it.LibraryID, it.GroupLabel, it.SortOrder, it.Title, it.Content, it.Hook, it.Trivia, status, it.LinkedVideoID, created, now,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListViewpointItems(libraryID, groupLabel, status string) ([]ViewpointItem, error) {
+	var conds []string
+	var args []any
+	if libraryID != "" {
+		conds = append(conds, "library_id = ?")
+		args = append(args, libraryID)
+	}
+	if groupLabel != "" && groupLabel != "all" {
+		conds = append(conds, "group_label = ?")
+		args = append(args, groupLabel)
+	}
+	if status != "" && status != "all" {
+		conds = append(conds, "status = ?")
+		args = append(args, status)
+	}
+	query := `SELECT id, library_id, group_label, sort_order, title, content, hook, trivia, status, linked_video_id, created_at, updated_at FROM viewpoint_items`
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	query += " ORDER BY group_label ASC, sort_order ASC, created_at ASC"
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ViewpointItem, 0)
+	for rows.Next() {
+		var it ViewpointItem
+		if err := rows.Scan(
+			&it.ID, &it.LibraryID, &it.GroupLabel, &it.SortOrder, &it.Title, &it.Content,
+			&it.Hook, &it.Trivia, &it.Status, &it.LinkedVideoID, &it.CreatedAt, &it.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetViewpointItem(id string) (*ViewpointItem, error) {
+	var it ViewpointItem
+	err := s.db.QueryRow(`SELECT id, library_id, group_label, sort_order, title, content, hook, trivia, status, linked_video_id, created_at, updated_at
+		FROM viewpoint_items WHERE id = ?`, id).Scan(
+		&it.ID, &it.LibraryID, &it.GroupLabel, &it.SortOrder, &it.Title, &it.Content,
+		&it.Hook, &it.Trivia, &it.Status, &it.LinkedVideoID, &it.CreatedAt, &it.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
+}
+
+func (s *Store) UpdateViewpointItemStatus(id, status, linkedVideoID string) error {
+	if status != "used" {
+		status = "pending"
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	_, err := s.db.Exec(`UPDATE viewpoint_items SET status = ?, linked_video_id = ?, updated_at = ? WHERE id = ?`,
+		status, linkedVideoID, now, id)
+	return err
+}
+
+func (s *Store) DeleteViewpointItem(id string) error {
+	_, err := s.db.Exec(`DELETE FROM viewpoint_items WHERE id = ?`, id)
+	return err
+}
+
+// ASR Jobs
+
+type ASRJob struct {
+	ID            string  `json:"id"`
+	SourcePath    string  `json:"sourcePath"`
+	FileName      string  `json:"fileName"`
+	Engine        string  `json:"engine"` // api | local_funasr
+	Model         string  `json:"model"`
+	Status        string  `json:"status"` // queued | running | completed | failed
+	ProgressPct   int     `json:"progressPct"`
+	DurationSec   float64 `json:"durationSec"`
+	Transcript    string  `json:"transcript"`
+	SRTContent    string  `json:"srtContent"`
+	OutputTxtPath string  `json:"outputTxtPath"`
+	OutputSrtPath string  `json:"outputSrtPath"`
+	ErrorMsg      string  `json:"errorMsg"`
+	CreatedAt     string  `json:"createdAt"`
+	UpdatedAt     string  `json:"updatedAt"`
+}
+
+func (s *Store) UpsertASRJob(j ASRJob) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	if j.CreatedAt == "" {
+		j.CreatedAt = now
+	}
+	j.UpdatedAt = now
+	if j.Engine == "" {
+		j.Engine = "api"
+	}
+	if j.Status == "" {
+		j.Status = "queued"
+	}
+	_, err := s.db.Exec(`INSERT INTO asr_jobs (
+		id, source_path, file_name, engine, model, status, progress_pct, duration_sec,
+		transcript, srt_content, output_txt_path, output_srt_path, error_msg, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		source_path = excluded.source_path,
+		file_name = excluded.file_name,
+		engine = excluded.engine,
+		model = excluded.model,
+		status = excluded.status,
+		progress_pct = excluded.progress_pct,
+		duration_sec = excluded.duration_sec,
+		transcript = excluded.transcript,
+		srt_content = excluded.srt_content,
+		output_txt_path = excluded.output_txt_path,
+		output_srt_path = excluded.output_srt_path,
+		error_msg = excluded.error_msg,
+		updated_at = excluded.updated_at`,
+		j.ID, j.SourcePath, j.FileName, j.Engine, j.Model, j.Status, j.ProgressPct, j.DurationSec,
+		j.Transcript, j.SRTContent, j.OutputTxtPath, j.OutputSrtPath, j.ErrorMsg, j.CreatedAt, j.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) UpdateASRJobStatus(id, status string, pct int, durationSec float64, transcript, srtContent, outTxt, outSrt, errMsg string) error {
+	now := time.Now().Format(time.RFC3339Nano)
+	_, err := s.db.Exec(`UPDATE asr_jobs SET
+		status = ?,
+		progress_pct = ?,
+		duration_sec = CASE WHEN ? > 0 THEN ? ELSE duration_sec END,
+		transcript = CASE WHEN ? <> '' THEN ? ELSE transcript END,
+		srt_content = CASE WHEN ? <> '' THEN ? ELSE srt_content END,
+		output_txt_path = CASE WHEN ? <> '' THEN ? ELSE output_txt_path END,
+		output_srt_path = CASE WHEN ? <> '' THEN ? ELSE output_srt_path END,
+		error_msg = ?,
+		updated_at = ?
+		WHERE id = ?`,
+		status, pct,
+		durationSec, durationSec,
+		transcript, transcript,
+		srtContent, srtContent,
+		outTxt, outTxt,
+		outSrt, outSrt,
+		errMsg, now, id,
+	)
+	return err
+}
+
+func (s *Store) ListASRJobs(limit int) ([]ASRJob, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT
+		id, source_path, file_name, engine, model, status, progress_pct, duration_sec,
+		transcript, srt_content, output_txt_path, output_srt_path, error_msg, created_at, updated_at
+		FROM asr_jobs ORDER BY created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ASRJob, 0)
+	for rows.Next() {
+		var j ASRJob
+		if err := rows.Scan(
+			&j.ID, &j.SourcePath, &j.FileName, &j.Engine, &j.Model, &j.Status, &j.ProgressPct, &j.DurationSec,
+			&j.Transcript, &j.SRTContent, &j.OutputTxtPath, &j.OutputSrtPath, &j.ErrorMsg, &j.CreatedAt, &j.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetASRJob(id string) (*ASRJob, error) {
+	var j ASRJob
+	err := s.db.QueryRow(`SELECT
+		id, source_path, file_name, engine, model, status, progress_pct, duration_sec,
+		transcript, srt_content, output_txt_path, output_srt_path, error_msg, created_at, updated_at
+		FROM asr_jobs WHERE id = ?`, id).Scan(
+		&j.ID, &j.SourcePath, &j.FileName, &j.Engine, &j.Model, &j.Status, &j.ProgressPct, &j.DurationSec,
+		&j.Transcript, &j.SRTContent, &j.OutputTxtPath, &j.OutputSrtPath, &j.ErrorMsg, &j.CreatedAt, &j.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
+func (s *Store) DeleteASRJob(id string) error {
+	_, err := s.db.Exec(`DELETE FROM asr_jobs WHERE id = ?`, id)
+	return err
+}
+
+// BGMTrack represents a reusable background music track managed in the Template Library.
+type BGMTrack struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Category    string  `json:"category"`
+	FilePath    string  `json:"filePath"`
+	DurationSec float64 `json:"durationSec"`
+	SizeBytes   int64   `json:"sizeBytes"`
+	Tags        string  `json:"tags"`
+	CreatedAt   string  `json:"createdAt"`
+}
+
+func (s *Store) ListBGMTracks() ([]BGMTrack, error) {
+	rows, err := s.db.Query(`SELECT id, name, category, file_path, duration_sec, size_bytes, tags, created_at FROM bgm_tracks ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]BGMTrack, 0)
+	for rows.Next() {
+		var t BGMTrack
+		if err := rows.Scan(&t.ID, &t.Name, &t.Category, &t.FilePath, &t.DurationSec, &t.SizeBytes, &t.Tags, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetBGMTrack(id string) (*BGMTrack, error) {
+	var t BGMTrack
+	err := s.db.QueryRow(`SELECT id, name, category, file_path, duration_sec, size_bytes, tags, created_at FROM bgm_tracks WHERE id = ?`, id).Scan(
+		&t.ID, &t.Name, &t.Category, &t.FilePath, &t.DurationSec, &t.SizeBytes, &t.Tags, &t.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (s *Store) UpsertBGMTrack(t BGMTrack) error {
+	if strings.TrimSpace(t.CreatedAt) == "" {
+		t.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(t.Category) == "" {
+		t.Category = "通用"
+	}
+	_, err := s.db.Exec(`INSERT INTO bgm_tracks (id, name, category, file_path, duration_sec, size_bytes, tags, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			category = excluded.category,
+			file_path = excluded.file_path,
+			duration_sec = excluded.duration_sec,
+			size_bytes = excluded.size_bytes,
+			tags = excluded.tags`,
+		t.ID, t.Name, t.Category, t.FilePath, t.DurationSec, t.SizeBytes, t.Tags, t.CreatedAt,
+	)
+	return err
+}
+
+func (s *Store) DeleteBGMTrack(id string) error {
+	_, err := s.db.Exec(`DELETE FROM bgm_tracks WHERE id = ?`, id)
 	return err
 }

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
-  AudioLines,
   BookmarkPlus,
+  Clapperboard,
   Code2,
   Film,
+  Flame,
   FolderOpen,
   Image as ImageIcon,
   LayoutTemplate,
@@ -20,14 +21,20 @@ import {
   Wand2,
 } from 'lucide-react'
 import { app, onEvent } from '../api'
+import { AIVideoStudioPanel } from '../components/AIVideoStudioPanel'
 import { AppleSelect } from '../components/AppleSelect'
 import { PhonePreview } from '../components/PhonePreview'
 import { PostStudioPanel } from '../components/PostStudioPanel'
+import { ViralScoreModal } from '../components/ViralScoreModal'
+import { VisualSkillPicker } from '../components/VisualSkillPicker'
 import type {
   AnimPreset,
   AnimSkill,
   AppSettings,
+  AppToast,
+  BGMTrack,
   CopySkill,
+  CreationHistoryDTO,
   MediaEnv,
   MediaModel,
   PostDTO,
@@ -35,6 +42,7 @@ import type {
   SafeZone,
   ScenePlan,
   StudioTemplateMode,
+  VideoCloneBlueprint,
   VideoTemplate,
   VoiceOption,
 } from '../types'
@@ -48,8 +56,16 @@ interface StudioProps {
   onConsumeInjectedTemplate?: () => void
   injectedTopic?: string
   onConsumeInjectedTopic?: () => void
+  injectedScript?: string
+  onConsumeInjectedScript?: () => void
+  injectedHistory?: CreationHistoryDTO | null
+  onConsumeInjectedHistory?: () => void
+  injectedClone?: { target: 'ai_video' | 'studio'; blueprint: VideoCloneBlueprint } | null
+  onConsumeInjectedClone?: () => void
   onGoTemplates: () => void
   onGoSettings: () => void
+  onGoLibrary?: () => void
+  onNotify?: (t: Omit<AppToast, 'id'>) => void
   onVideoCreated: (videoID: string) => void
   onPostCreated: (post: PostDTO) => void
 }
@@ -57,10 +73,10 @@ interface StudioProps {
 const STYLES = ['口播干货', '种草安利', '故事叙事', '热门科普']
 
 const TEMPLATE_MODES: { id: StudioTemplateMode; label: string; icon: typeof Film; hint: string }[] = [
-  { id: 'template_run', label: '按模板生成', icon: LayoutTemplate, hint: '选配方模板 + 输入单条或批量多行主题，一键流水线出片' },
+  { id: 'template_run', label: '按模板生成', icon: LayoutTemplate, hint: '纯模板套用 + 配音/音频融合（含极简音频配图与声波模板）' },
   { id: 'stock_mix', label: '语义素材混剪', icon: Film, hint: 'Pexels/Pixabay 按分镜匹配 + 自动剪辑' },
-  { id: 'web_anim', label: '网页动画成片', icon: Code2, hint: '8 大预设 + GitHub Skill 驱动 LLM HTML 转 MP4' },
-  { id: 'static_audio', label: '极简音频配图', icon: AudioLines, hint: '静态/随机图 + 声波频谱 + 音频融合' },
+  { id: 'web_anim', label: '网页动画成片', icon: Code2, hint: '按所选视觉/动画 Skill 与真实音频时间轴由 AI 定制每段画面' },
+  { id: 'ai_video', label: 'AI 视频成片', icon: Clapperboard, hint: '主题到分镜、资产图、连贯衔接批量生视频与自动拼接' },
   { id: 'post_studio', label: '爆款图文工坊', icon: ImageIcon, hint: 'GitHub 顶级 Skill 润色 + 生图 Prompt' },
 ]
 
@@ -73,8 +89,16 @@ export function Studio({
   onConsumeInjectedTemplate,
   injectedTopic,
   onConsumeInjectedTopic,
+  injectedScript,
+  onConsumeInjectedScript,
+  injectedHistory,
+  onConsumeInjectedHistory,
+  injectedClone,
+  onConsumeInjectedClone,
   onGoTemplates,
   onGoSettings,
+  onGoLibrary,
+  onNotify,
   onVideoCreated,
   onPostCreated,
 }: StudioProps) {
@@ -83,7 +107,7 @@ export function Studio({
   const [selectedTplID, setSelectedTplID] = useState('')
   const [batchTopicsText, setBatchTopicsText] = useState('')
   const [animSkills, setAnimSkills] = useState<AnimSkill[]>([])
-  const [animSkillID, setAnimSkillID] = useState('motion-graphics-pro')
+  const [animSkillID, setAnimSkillID] = useState('papercraft-diorama')
   const [copySkills, setCopySkills] = useState<CopySkill[]>([])
   const [copySkillID, setCopySkillID] = useState('')
   const [topic, setTopic] = useState('')
@@ -107,28 +131,26 @@ export function Studio({
   const [voice, setVoice] = useState(settings.ttsVoice || 'zh-CN-XiaoxiaoNeural')
   const [rateNum, setRateNum] = useState(0)
   const [bgmPath, setBgmPath] = useState('')
-  const [bgmVolume, setBgmVolume] = useState(0.14)
+  const [bgmVolume, setBgmVolume] = useState(0.28)
+  const [bgmLibrary, setBgmLibrary] = useState<BGMTrack[]>([])
+  const [editEngine, setEditEngine] = useState<'ffmpeg' | 'jianying'>('ffmpeg')
+  const [mixingPreview, setMixingPreview] = useState(false)
 
   // Mode 1: Stock & Transitions + AI Video multi-model
   const [materialSource, setMaterialSource] = useState<'auto' | 'stock' | 'local' | 'ai_video'>('auto')
   const [transition, setTransition] = useState('fade')
   const [imageModels, setImageModels] = useState<MediaModel[]>([])
   const [videoModels, setVideoModels] = useState<MediaModel[]>([])
-  const [selectedImgModelID, setSelectedImgModelID] = useState('')
   const [selectedVidModelID, setSelectedVidModelID] = useState('')
   const [videoClipDur, setVideoClipDur] = useState('5')
   const [mediaSize, setMediaSize] = useState('720x1280')
 
-  // Mode 2: Web Animation
+  // Mode 2: Web Animation (pure Skill + AI timed generation)
   const [animPresets, setAnimPresets] = useState<AnimPreset[]>([])
-  const [animStyle, setAnimStyle] = useState('pixel_city')
+  const animStyle = 'llm_custom'
   const [customHTML, setCustomHTML] = useState('')
   const [previewHTML, setPreviewHTML] = useState('')
   const [generatingHTML, setGeneratingHTML] = useState(false)
-
-  // Mode 4: Static Audio Video
-  const [staticStyle, setStaticStyle] = useState('vinyl_wave')
-  const [staticImagePath, setStaticImagePath] = useState('')
 
   // Aspect & Subtitles
   const [aspect, setAspect] = useState(settings.defaultAspect || '9:16')
@@ -139,17 +161,37 @@ export function Studio({
 
   const [generatingScript, setGeneratingScript] = useState(false)
   const [previewingVoice, setPreviewingVoice] = useState(false)
+  const [viralOpen, setViralOpen] = useState(false)
+  const [historyID, setHistoryID] = useState('')
+  const [aiInjectedProjectID, setAiInjectedProjectID] = useState('')
+  const [aiInjectedClone, setAiInjectedClone] = useState<VideoCloneBlueprint | null>(null)
   const [infoBanner, setInfoBanner] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
   const [progress, setProgress] = useState<ProgressEvent | null>(null)
   const [activeTaskID, setActiveTaskID] = useState<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null)
+  const voiceSampleCacheRef = useRef<{ key: string; url: string }>({ key: '', url: '' })
 
   useEffect(() => {
     app()?.ListVoices().then((v) => v && setVoices(v)).catch(() => {})
     app()?.GetAnimPresets().then((p) => p && setAnimPresets(p)).catch(() => {})
-    app()?.ListAnimSkills().then((s) => s && setAnimSkills(s)).catch(() => {})
+    app()?.ListAnimSkills().then((s) => {
+      if (s && s.length > 0) {
+        setAnimSkills(s)
+        const webOnly = s.filter((x) => !x.scope || x.scope === 'web_anim' || x.scope === 'both')
+        setAnimSkillID((prev) =>
+          webOnly.some((x) => x.id === prev)
+            ? prev
+            : webOnly.find((x) => x.id === 'papercraft-diorama')?.id ||
+              webOnly.find((x) => x.id === 'stickman-b1-minimal')?.id ||
+              webOnly[0]?.id ||
+              prev,
+        )
+      }
+    }).catch(() => {})
     app()?.ListCopySkills().then((s) => s && setCopySkills(s)).catch(() => {})
+    app()?.ListBGMTracks().then((b) => b && setBgmLibrary(b)).catch(() => {})
     app()?.ListTemplates().then((t) => {
       if (t && t.length > 0) {
         setTemplates(t)
@@ -159,8 +201,6 @@ export function Studio({
     app()?.ListMediaModels('image').then((ms) => {
       if (ms && ms.length > 0) {
         setImageModels(ms)
-        const def = ms.find((m) => m.isDefault) || ms[0]
-        setSelectedImgModelID(def.id)
       }
     }).catch(() => {})
     app()?.ListMediaModels('video').then((ms) => {
@@ -194,6 +234,16 @@ export function Studio({
     }
   }, [injectedTopic, onConsumeInjectedTopic])
 
+  // Receive script/hook injected from Viewpoints or ASR Studio
+  useEffect(() => {
+    if (injectedScript) {
+      setTemplateMode((prev) => (prev === 'post_studio' || prev === 'template_run' ? 'stock_mix' : prev))
+      setScript(injectedScript)
+      setInfoBanner('已填入文案/钩子内容，可直接调整分镜或一键出片')
+      onConsumeInjectedScript?.()
+    }
+  }, [injectedScript, onConsumeInjectedScript])
+
   // Receive free Edge-TTS MP3 exported from Voice Studio into "丢音频自动融合" mode
   useEffect(() => {
     if (injectedAudioPath) {
@@ -203,6 +253,91 @@ export function Studio({
       onConsumeInjectedAudio?.()
     }
   }, [injectedAudioPath, onConsumeInjectedAudio])
+
+  // Receive history record restore from History page
+  useEffect(() => {
+    if (!injectedHistory) return
+    if (injectedHistory.mode === 'ai_video') {
+      setTemplateMode('ai_video')
+      setAiInjectedProjectID(injectedHistory.id.replace(/^hist-/, ''))
+      onConsumeInjectedHistory?.()
+      return
+    }
+    try {
+      const p = JSON.parse(injectedHistory.payloadJSON || '{}')
+      const mode = (p.templateMode || injectedHistory.mode || 'stock_mix') as StudioTemplateMode
+      setTemplateMode(mode === 'post_studio' ? 'post_studio' : mode)
+      setHistoryID(injectedHistory.id)
+      if (p.topic) setTopic(p.topic)
+      if (p.style) setStyle(p.style)
+      if (p.copySkillID) setCopySkillID(p.copySkillID)
+      if (p.language) setLanguage(p.language)
+      if (p.targetDuration) setTargetDuration(String(p.targetDuration))
+      if (typeof p.script === 'string') setScript(p.script)
+      if (Array.isArray(p.scenes)) setScenes(p.scenes)
+      if (typeof p.douyinTitle === 'string') setDouyinTitle(p.douyinTitle)
+      if (Array.isArray(p.douyinTags)) setDouyinTags(p.douyinTags)
+      if (typeof p.xhsTitle === 'string') setXhsTitle(p.xhsTitle)
+      if (typeof p.xhsBody === 'string') setXhsBody(p.xhsBody)
+      if (Array.isArray(p.xhsTags)) setXhsTags(p.xhsTags)
+      if (p.audioMode === 'file' || p.audioMode === 'tts') setAudioMode(p.audioMode)
+      if (typeof p.externalAudioPath === 'string') setExternalAudioPath(p.externalAudioPath)
+      if (typeof p.autoTrimSilence === 'boolean') setAutoTrimSilence(p.autoTrimSilence)
+      if (p.voice) setVoice(p.voice)
+      if (typeof p.rate === 'string') {
+        const parsed = parseInt(p.rate.replace('%', ''), 10)
+        if (!Number.isNaN(parsed)) setRateNum(parsed)
+      }
+      if (typeof p.bgmPath === 'string') setBgmPath(p.bgmPath)
+      if (typeof p.bgmVolume === 'number') setBgmVolume(p.bgmVolume)
+      if (p.aspect) setAspect(p.aspect)
+      if (p.animSkillID) setAnimSkillID(p.animSkillID)
+      if (typeof p.customHTML === 'string') {
+        setCustomHTML(p.customHTML)
+        setPreviewHTML(p.customHTML)
+      }
+      if (typeof p.subtitleEnabled === 'boolean') setSubtitleEnabled(p.subtitleEnabled)
+      if (typeof p.subtitleSize === 'number') setSubtitleSize(p.subtitleSize)
+      if (p.subtitleColor) setSubtitleColor(p.subtitleColor)
+      if (p.subtitleSafeZone) setSafeZone(p.subtitleSafeZone as SafeZone)
+      setInfoBanner(`已恢复历史记录「${injectedHistory.title}」，可修改后重新生成`)
+    } catch {
+      setErrorMsg('历史记录数据解析失败')
+    }
+    onConsumeInjectedHistory?.()
+  }, [injectedHistory, onConsumeInjectedHistory])
+
+  // Receive AI Clone blueprint from Video Analyzer page
+  useEffect(() => {
+    if (!injectedClone) return
+    if (injectedClone.target === 'ai_video') {
+      setTemplateMode('ai_video')
+      setAiInjectedClone(injectedClone.blueprint)
+      onConsumeInjectedClone?.()
+      return
+    }
+    const rm = injectedClone.blueprint.remake
+    const recMode = injectedClone.blueprint.sourceDNA?.recommendedMode
+    setTemplateMode(recMode === 'web_anim' ? 'web_anim' : 'stock_mix')
+    setHistoryID('')
+    setTopic(rm.topic || rm.douyinTitle || '')
+    setScript(rm.fullScript || '')
+    setDouyinTitle(rm.douyinTitle || '')
+    setDouyinTags(rm.douyinTags || [])
+    setXhsTitle(rm.xhsTitle || '')
+    setXhsTags(rm.xhsTags || [])
+    setAspect(rm.aspect === '16:9' ? '16:9' : '9:16')
+    setTargetDuration(String(rm.targetDurationSec || 30))
+    setScenes(
+      (rm.shots || []).map((s) => ({
+        text: s.narration || s.onScreenText || '',
+        visual_keywords: s.visualKeywords && s.visualKeywords.length > 0 ? s.visualKeywords : [s.videoPrompt.slice(0, 28)],
+        duration_hint_sec: s.durationSec || 4,
+      })),
+    )
+    setInfoBanner(`已导入爆款复刻蓝图（${(rm.shots || []).length} 个分镜），可直接配音渲染`)
+    onConsumeInjectedClone?.()
+  }, [injectedClone, onConsumeInjectedClone])
 
   const activeTemplate = templates.find((t) => t.id === selectedTplID) || templates[0]
   useEffect(() => {
@@ -222,22 +357,35 @@ export function Studio({
     .map((s) => s.trim())
     .filter(Boolean)
 
-  // Refresh live Web Animation HTML preview for both web_anim and template_run (when template is web_anim)
+  useEffect(() => {
+    if (bgmAudioRef.current) {
+      bgmAudioRef.current.volume = Math.max(0, Math.min(1, bgmVolume))
+    }
+  }, [bgmVolume])
+
+  useEffect(() => {
+    return () => {
+      bgmAudioRef.current?.pause()
+      audioRef.current?.pause()
+    }
+  }, [])
+
+  // Refresh live Web Animation HTML preview for template_run (when template is web_anim) or customHTML in web_anim
   useEffect(() => {
     const isTplWebAnim = templateMode === 'template_run' && activeTemplate?.config.templateMode === 'web_anim'
-    if (templateMode !== 'web_anim' && !isTplWebAnim) return
-    if (templateMode === 'web_anim' && customHTML.trim()) {
-      setPreviewHTML(customHTML)
+    if (templateMode === 'web_anim') {
+      setPreviewHTML(customHTML.trim())
       return
     }
-    const styleKey = isTplWebAnim ? activeTemplate!.config.animStyle || 'manim_board' : animStyle === 'llm_custom' ? 'pixel_city' : animStyle
-    const titlePreview = isTplWebAnim ? batchTopicList[0] || activeTemplate!.name : douyinTitle || topic || 'MochiClip 动画预览'
-    const aspectPreview = isTplWebAnim ? activeTemplate!.config.aspect || '9:16' : aspect
+    if (!isTplWebAnim) return
+    const styleKey = activeTemplate!.config.animStyle || 'manim_board'
+    const titlePreview = batchTopicList[0] || activeTemplate!.name
+    const aspectPreview = activeTemplate!.config.aspect || '9:16'
     app()
       ?.GetAnimationPreviewHTML(styleKey, titlePreview, script || topic || activeTemplate?.description || '', aspectPreview)
       .then((html) => html && setPreviewHTML(html))
       .catch(() => {})
-  }, [templateMode, animStyle, customHTML, douyinTitle, topic, script, aspect, activeTemplate, batchTopicList.length])
+  }, [templateMode, customHTML, topic, script, activeTemplate, batchTopicList.length])
 
   useEffect(() => {
     return onEvent<ProgressEvent>('pipeline:progress', (evt) => {
@@ -260,11 +408,14 @@ export function Studio({
       return
     }
     setErrorMsg('')
+    setInfoBanner('')
     setGeneratingScript(true)
+    const t0 = performance.now()
     try {
       const plan = await app()?.GenerateScript({
         topic: topic.trim(),
         style,
+        mode: templateMode,
         copySkillID: copySkillID || undefined,
         language,
         targetDurationSec: Number(targetDuration) || 45,
@@ -278,6 +429,46 @@ export function Studio({
         setXhsTitle(plan.xhs_title || '')
         setXhsBody(plan.xhs_body || '')
         setXhsTags(plan.xhs_tags || [])
+        setInfoBanner(`文案已生成（耗时 ${((performance.now() - t0) / 1000).toFixed(1)}s）`)
+        const draftID = historyID || `hist-${Date.now().toString(36)}`
+        setHistoryID(draftID)
+        app()
+          ?.SaveCreationDraft(
+            draftID,
+            templateMode,
+            plan.douyin_title || topic.trim(),
+            'draft',
+            JSON.stringify({
+              templateMode,
+              topic: topic.trim(),
+              style,
+              copySkillID,
+              language,
+              targetDuration: Number(targetDuration) || 45,
+              script: plan.script,
+              scenes: plan.scenes || [],
+              douyinTitle: plan.douyin_title || '',
+              douyinTags: plan.douyin_tags || [],
+              xhsTitle: plan.xhs_title || '',
+              xhsBody: plan.xhs_body || '',
+              xhsTags: plan.xhs_tags || [],
+              audioMode,
+              externalAudioPath,
+              autoTrimSilence,
+              voice,
+              rate: rateStr,
+              bgmPath,
+              bgmVolume,
+              aspect,
+              animSkillID,
+              customHTML,
+              subtitleEnabled,
+              subtitleSize,
+              subtitleColor,
+              subtitleSafeZone: safeZone,
+            }),
+          )
+          .catch(() => {})
       }
     } catch (e) {
       setErrorMsg(String(e))
@@ -305,6 +496,7 @@ export function Studio({
       if (html) {
         setCustomHTML(html)
         setPreviewHTML(html)
+        setInfoBanner('已按当前文案与动画 Skill 生成时间轴预览，直接渲染将沿用该页面')
       }
     } catch (e) {
       setErrorMsg(String(e))
@@ -336,6 +528,49 @@ export function Studio({
     }
   }
 
+  async function handleToggleMixPreview() {
+    if (mixingPreview) {
+      bgmAudioRef.current?.pause()
+      audioRef.current?.pause()
+      setMixingPreview(false)
+      return
+    }
+    if (!bgmPath) return
+    setErrorMsg('')
+    try {
+      const bgmURL = await app()?.GetAudioPreviewURL(bgmPath)
+      let vURL = ''
+      if (audioMode === 'file' && externalAudioPath) {
+        vURL = (await app()?.GetAudioPreviewURL(externalAudioPath)) || ''
+      } else {
+        const sample = script.trim().slice(0, 40) || topic.trim() || '这是一段人声与背景音乐的混音试听效果。'
+        const key = `${voice}|${rateStr}|${sample}`
+        if (voiceSampleCacheRef.current.key === key && voiceSampleCacheRef.current.url) {
+          vURL = voiceSampleCacheRef.current.url
+        } else {
+          const res = await app()?.PreviewVoice(sample, settings.ttsProvider, voice, rateStr)
+          vURL = res?.audioURL || ''
+          voiceSampleCacheRef.current = { key, url: vURL }
+        }
+      }
+      if (bgmURL && bgmAudioRef.current) {
+        bgmAudioRef.current.src = bgmURL
+        bgmAudioRef.current.loop = true
+        bgmAudioRef.current.volume = Math.max(0, Math.min(1, bgmVolume))
+        await bgmAudioRef.current.play()
+      }
+      if (vURL && audioRef.current) {
+        audioRef.current.src = vURL
+        audioRef.current.volume = 1
+        await audioRef.current.play()
+      }
+      setMixingPreview(true)
+    } catch (e) {
+      setErrorMsg(String(e))
+      setMixingPreview(false)
+    }
+  }
+
   function updateScene(idx: number, patch: Partial<ScenePlan>) {
     setScenes((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)))
   }
@@ -345,7 +580,7 @@ export function Studio({
   }
 
   async function handleSaveCurrentAsTemplate() {
-    const mode = templateMode === 'web_anim' || templateMode === 'static_audio' ? templateMode : 'stock_mix'
+    const mode = templateMode === 'web_anim' ? 'web_anim' : 'stock_mix'
     const saved = await app()?.SaveTemplate({
       id: '',
       name: `${topic.trim().slice(0, 12) || '自定义配方'}模板`,
@@ -357,10 +592,11 @@ export function Studio({
       updatedAt: '',
       config: {
         templateMode: mode,
-        animStyle,
+        animStyle: mode === 'web_anim' ? 'manim_board' : animStyle,
         animSkillID,
-        customHTML,
-        staticStyle,
+        aiPageGenerate: mode === 'web_anim',
+        customHTML: mode === 'web_anim' ? customHTML : '',
+        staticStyle: 'vinyl_wave',
         transition,
         aspect,
         voice,
@@ -382,7 +618,7 @@ export function Studio({
   }
 
   async function handleStartRender() {
-    if (templateMode === 'post_studio') return
+    if (templateMode === 'post_studio' || templateMode === 'ai_video') return
     if (templateMode === 'template_run') {
       if (!activeTemplate) {
         setErrorMsg('请先在模板库选择或新建一个模板')
@@ -394,12 +630,13 @@ export function Studio({
       }
       setErrorMsg('')
       try {
-        const taskID = await app()?.StartBatchTemplateGenerate(
+        const taskID = await app()?.StartBatchTemplateGenerateWithEngine(
           activeTemplate.id,
           batchTopicList,
           externalAudioPath,
           copySkillID,
           safeZone,
+          editEngine,
         )
         if (taskID) {
           setActiveTaskID(taskID)
@@ -420,7 +657,10 @@ export function Studio({
     }
     setErrorMsg('')
     try {
+      const nextHistoryID = historyID || `hist-${Date.now().toString(36)}`
+      setHistoryID(nextHistoryID)
       const taskID = await app()?.StartGenerate({
+        historyID: nextHistoryID,
         templateMode,
         topic: topic.trim() || script.trim().slice(0, 18) || '音频成片',
         style,
@@ -442,18 +682,21 @@ export function Studio({
         bgmPath,
         bgmVolume,
         aspect,
+        editEngine,
         materialSource,
         localMaterialDir: settings.localMaterialDir,
         transition,
-        imageModelID: templateMode === 'static_audio' ? selectedImgModelID : undefined,
-        imageSize: templateMode === 'static_audio' || materialSource === 'ai_video' ? mediaSize : undefined,
+        imageModelID: undefined,
+        imageSize: materialSource === 'ai_video' ? mediaSize : undefined,
         videoModelID: materialSource === 'ai_video' ? selectedVidModelID : undefined,
         videoClipDurationSec: materialSource === 'ai_video' ? clampVidDur(Number(videoClipDur) || activeVideoModel?.defaultDurationSec || 5) : undefined,
-        animStyle,
-        customHTML,
+        animStyle: templateMode === 'web_anim' ? 'llm_custom' : animStyle,
+        animSkillID: templateMode === 'web_anim' ? animSkillID : undefined,
+        aiPageGenerate: templateMode === 'web_anim',
+        customHTML: templateMode === 'web_anim' ? customHTML : '',
         animFPS: 24,
-        staticStyle,
-        staticImagePath,
+        staticStyle: 'vinyl_wave',
+        staticImagePath: '',
         subtitleEnabled,
         subtitleFont: settings.defaultFont,
         subtitleSize,
@@ -471,7 +714,17 @@ export function Studio({
 
   return (
     <div className="flex h-full flex-col">
-      <audio ref={audioRef} className="hidden" />
+      <audio
+        ref={audioRef}
+        onEnded={() => {
+          if (mixingPreview) {
+            bgmAudioRef.current?.pause()
+            setMixingPreview(false)
+          }
+        }}
+        className="hidden"
+      />
+      <audio ref={bgmAudioRef} className="hidden" />
 
       <div className="flex-1 overflow-y-auto px-7 pb-24 pt-5">
         {/* Header + 4-Mode Template Switcher */}
@@ -542,8 +795,27 @@ export function Studio({
         {/* Mode 3: Posting Skills & Image Post Studio */}
         {templateMode === 'post_studio' ? (
           <PostStudioPanel onPostSaved={onPostCreated} />
+        ) : templateMode === 'ai_video' ? (
+          <AIVideoStudioPanel
+            settings={settings}
+            animSkills={animSkills}
+            copySkills={copySkills}
+            imageModels={imageModels}
+            videoModels={videoModels}
+            voices={voices}
+            injectedProjectID={aiInjectedProjectID}
+            injectedClone={aiInjectedClone}
+            onConsumeInjected={() => {
+              setAiInjectedProjectID('')
+              setAiInjectedClone(null)
+            }}
+            onNotify={onNotify}
+            onGoTemplates={onGoTemplates}
+            onGoSettings={onGoSettings}
+            onVideoCreated={onVideoCreated}
+          />
         ) : templateMode === 'template_run' ? (
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_348px]">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_410px]">
             <div className="flex min-w-0 flex-col gap-5">
               <section className="apple-card p-5">
                 <div className="mb-3.5 flex items-center justify-between">
@@ -657,7 +929,7 @@ export function Studio({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_348px]">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_410px]">
             {/* Left Workspace */}
             <div className="flex min-w-0 flex-col gap-5">
               {/* Card 1: Topic, Script & Editable Scenes */}
@@ -769,15 +1041,27 @@ export function Studio({
                   <span className="text-[12px] text-[var(--ink-secondary)]">
                     口播文案 / 字幕文本（丢音频模式也可填写用于生成同步字幕）
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleGenerateScript}
-                    disabled={generatingScript}
-                    className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
-                  >
-                    {generatingScript ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-                    {generatingScript ? '策划中…' : 'AI 生成分镜文案'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {(topic.trim() || script.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => setViralOpen(true)}
+                        className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                      >
+                        <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        热度推测 &amp; 自动迭代
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleGenerateScript}
+                      disabled={generatingScript}
+                      className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                    >
+                      {generatingScript ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                      {generatingScript ? '策划中…' : 'AI 生成分镜文案'}
+                    </button>
+                  </div>
                 </div>
 
                 <textarea
@@ -842,127 +1126,51 @@ export function Studio({
                 )}
               </section>
 
-              {/* Mode-Specific Visual Card */}
+              {/* Mode-Specific Visual Card: Web Animation (Pure Skill + AI Timed Generation) */}
               {templateMode === 'web_anim' && (
                 <section className="apple-card p-5">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <Code2 className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.7} />
-                      <h2 className="text-[14px] font-semibold">网页动画预设 & GitHub 动画 Skill</h2>
+                      <h2 className="text-[14px] font-semibold">视觉 / 动画 Skill（纯代码分镜生成）</h2>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <AppleSelect
-                        value={animSkillID}
-                        onChange={setAnimSkillID}
-                        className="w-52"
-                        options={animSkills.map((s) => ({ value: s.id, label: s.name }))}
-                      />
+                    <button
+                      type="button"
+                      onClick={handleGenerateAnimHTML}
+                      disabled={generatingHTML}
+                      className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                    >
+                      {generatingHTML ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                      {generatingHTML ? 'AI 编写分镜页面中…' : customHTML ? '重新生成时间轴预览' : '生成时间轴预览'}
+                    </button>
+                  </div>
+                  <p className="mb-3 text-[11.5px] text-[var(--ink-tertiary)]">
+                    纯代码驱动（含 Papercraft 立体纸艺 6 版、Stickman B1–B10 全版本、Vox 拼贴科普等）。AI 读取上方文案与真实配音时间轴逐段设计分镜并音画同步融合。
+                  </p>
+                  <VisualSkillPicker
+                    skills={animSkills.filter((s) => !s.scope || s.scope === 'web_anim' || s.scope === 'both')}
+                    value={animSkillID}
+                    onChange={(nextID) => {
+                      setAnimSkillID(nextID)
+                      setCustomHTML('')
+                    }}
+                    label="选择网页动画纯代码风格 Skill"
+                    onManage={onGoTemplates}
+                  />
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--ink-secondary)]">
+                    <span>
+                      {customHTML
+                        ? '已生成当前 Skill 的专属动画预览，点击下方开始成片将直接融合音频与字幕。'
+                        : '也可直接点击下方「开始自动剪辑成片」：先合成音频并提取精确气口时间戳，再按真实秒数逐段生成画面。'}
+                    </span>
+                    {customHTML && (
                       <button
                         type="button"
-                        onClick={handleGenerateAnimHTML}
-                        disabled={generatingHTML}
-                        className="apple-btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+                        onClick={() => setCustomHTML('')}
+                        className="shrink-0 text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
                       >
-                        {generatingHTML ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                        {generatingHTML ? 'LLM 编写动画中…' : '按 Skill 生成新 HTML'}
+                        清除预览改渲染时按真实音频生成
                       </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-                    {animPresets.map((p) => {
-                      const active = animStyle === p.id
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => {
-                            setAnimStyle(p.id)
-                            if (p.id !== 'llm_custom') setCustomHTML('')
-                          }}
-                          className={`rounded-xl border p-3 text-left transition-all ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                              : 'border-[var(--border-hairline)] bg-[var(--bg-card-subtle)]'
-                          }`}
-                        >
-                          <div className="text-[12.5px] font-semibold">{p.name}</div>
-                          <div className="mt-1 line-clamp-2 text-[10.5px] text-[var(--ink-secondary)]">{p.description}</div>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {templateMode === 'static_audio' && (
-                <section className="apple-card p-5">
-                  <div className="mb-3 flex items-center gap-2">
-                    <AudioLines className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.7} />
-                    <h2 className="text-[14px] font-semibold">静态 / 随机选图视觉包装</h2>
-                  </div>
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-[12px] text-[var(--ink-secondary)]">背景图（留空自动随机选图 / AI 生图）</label>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const p = await app()?.SelectImageFile()
-                            if (p) setStaticImagePath(p)
-                          }}
-                          className="apple-btn-secondary flex flex-1 items-center gap-1.5 truncate px-3 py-1.5 text-[12px]"
-                        >
-                          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{staticImagePath ? staticImagePath.split(/[\\/]/).pop() : '自动随机选图（或点此指定）'}</span>
-                        </button>
-                        {staticImagePath && (
-                          <button type="button" onClick={() => setStaticImagePath('')} className="text-[11px] text-[var(--ink-tertiary)]">
-                            改随机
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-[12px] text-[var(--ink-secondary)]">画面样式</label>
-                      <AppleSelect
-                        value={staticStyle}
-                        onChange={setStaticStyle}
-                        options={[
-                          { value: 'vinyl_wave', label: '毛玻璃唱片 + 实时音频声波' },
-                          { value: 'ken_burns', label: '柔和推拉微动效 (Ken Burns)' },
-                          { value: 'clean_static', label: '极简纯净定格图' },
-                        ]}
-                      />
-                    </div>
-                    {!staticImagePath && imageModels.length > 0 && (
-                      <>
-                        <div>
-                          <label className="mb-1.5 block text-[12px] text-[var(--ink-secondary)]">AI 生图模型（可选兜底/直出）</label>
-                          <AppleSelect
-                            value={selectedImgModelID}
-                            onChange={(v) => setSelectedImgModelID(v)}
-                            options={[
-                              { value: '', label: '优先本地随机图库' },
-                              ...imageModels.map((m) => ({ value: m.id, label: m.name, hint: m.defaultSize })),
-                            ]}
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1.5 block text-[12px] text-[var(--ink-secondary)]">手机端生图尺寸</label>
-                          <AppleSelect
-                            value={mediaSize}
-                            onChange={setMediaSize}
-                            options={[
-                              { value: '1080x1920', label: '1080×1920 (9:16 竖屏高清)' },
-                              { value: '768x1344', label: '768×1344 (9:16 FLUX)' },
-                              { value: '1080x1440', label: '1080×1440 (3:4 小红书)' },
-                              { value: '768x1024', label: '768×1024 (3:4 标准)' },
-                              { value: '1024x1536', label: '1024×1536 (2:3 竖图)' },
-                              { value: '1280x720', label: '1280×720 (16:9 横屏)' },
-                            ]}
-                          />
-                        </div>
-                      </>
                     )}
                   </div>
                 </section>
@@ -1170,36 +1378,81 @@ export function Studio({
                     </>
                   )}
 
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[12px] text-[var(--ink-secondary)]">
-                      <span className="flex items-center gap-1">
-                        <Music2 className="h-3 w-3" /> 背景音乐（自动人声闪避）
+                  <div className="min-w-0">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px] text-[var(--ink-secondary)]">
+                      <span className="flex min-w-0 items-center gap-1 truncate">
+                        <Music2 className="h-3 w-3 shrink-0" /> 背景音乐（自动人声闪避）
                       </span>
-                      <span className="tabular-nums">{Math.round(bgmVolume * 100)}%</span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={onGoTemplates}
+                          className="text-[11px] text-[var(--accent)] hover:underline"
+                        >
+                          管理 BGM 库
+                        </button>
+                        <span className="tabular-nums">{Math.round(bgmVolume * 100)}%</span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={bgmLibrary.some((b) => b.filePath === bgmPath) ? bgmPath : ''}
+                        onFocus={() => app()?.ListBGMTracks().then((b) => b && setBgmLibrary(b)).catch(() => {})}
+                        onChange={(e) => {
+                          if (e.target.value) setBgmPath(e.target.value)
+                        }}
+                        className="apple-input min-w-[160px] flex-1 px-2.5 py-1.5 text-[12px]"
+                        title="从模板库 BGM 音乐库选择"
+                      >
+                        <option value="">
+                          {bgmLibrary.length > 0 ? `从 BGM 库选择 (${bgmLibrary.length} 首)…` : 'BGM 库暂无曲目（点右上角管理导入）'}
+                        </option>
+                        {bgmLibrary.map((b) => (
+                          <option key={b.id} value={b.filePath}>
+                            [{b.category}] {b.name}
+                          </option>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         onClick={async () => {
                           const p = await app()?.SelectAudioFile()
                           if (p) setBgmPath(p)
                         }}
-                        className="apple-btn-secondary flex flex-1 items-center gap-1.5 truncate px-3 py-1.5 text-[12px]"
+                        className="apple-btn-secondary flex min-w-0 shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
                       >
                         <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{bgmPath ? bgmPath.split(/[\\/]/).pop() : '选择 BGM（可选）…'}</span>
+                        <span className="max-w-[140px] truncate">{bgmPath ? bgmPath.split(/[\\/]/).pop() : '本地导入'}</span>
                       </button>
                       {bgmPath && (
-                        <button type="button" onClick={() => setBgmPath('')} className="text-[11px] text-[var(--ink-tertiary)]">
-                          清除
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleToggleMixPreview}
+                            className="apple-btn-secondary flex shrink-0 items-center gap-1 px-2.5 py-1.5 text-[11.5px]"
+                          >
+                            {mixingPreview ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                            {mixingPreview ? '停止' : '试听混音'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBgmPath('')
+                              bgmAudioRef.current?.pause()
+                              setMixingPreview(false)
+                            }}
+                            className="shrink-0 text-[11px] text-[var(--ink-tertiary)]"
+                          >
+                            清除
+                          </button>
+                        </>
                       )}
                     </div>
                     {bgmPath && (
                       <input
                         type="range"
-                        min={0.04}
-                        max={0.45}
+                        min={0}
+                        max={1}
                         step={0.02}
                         value={bgmVolume}
                         onChange={(e) => setBgmVolume(Number(e.target.value))}
@@ -1315,7 +1568,6 @@ export function Studio({
                   subtitleColor={subtitleColor}
                   scenes={scenes}
                   animHTML={previewHTML}
-                  staticStyle={staticStyle}
                 />
               </div>
             </div>
@@ -1324,7 +1576,7 @@ export function Studio({
       </div>
 
       {/* Bottom Frosted Render Bar (Video modes) */}
-      {templateMode !== 'post_studio' && (
+      {templateMode !== 'post_studio' && templateMode !== 'ai_video' && (
         <div className="glass-bar flex shrink-0 items-center justify-between gap-4 border-t border-[var(--border-hairline)] px-7 py-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {progress ? (
@@ -1345,17 +1597,48 @@ export function Studio({
                   {Math.round(progress.percent)}%
                 </span>
                 <span className="truncate text-[12px] text-[var(--ink-secondary)]">{progress.message}</span>
+                {progress.status === 'success' && (
+                  <button
+                    type="button"
+                    onClick={() => onGoLibrary?.()}
+                    className="shrink-0 rounded-lg border border-[var(--status-green)]/40 bg-[var(--status-green)]/10 px-2.5 py-1 text-[11.5px] font-medium text-[var(--status-green)] hover:bg-[var(--status-green)]/20"
+                  >
+                    已生成完毕 · 查看成片
+                  </button>
+                )}
               </>
             ) : (
               <span className="text-[12px] text-[var(--ink-secondary)]">
                 {mediaEnv?.ffmpegFound
                   ? `渲染引擎就绪 · 编码器 ${mediaEnv.recommendedEncoder} · 自动响度均衡与人声闪避`
-                  : '提示：请前往偏好设置一键下载便携 FFmpeg'}
+                  : '提示：请前往设置一键下载便携 FFmpeg'}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {(templateMode === 'stock_mix' || templateMode === 'template_run') && (
+              <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-0.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setEditEngine('ffmpeg')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    editEngine === 'ffmpeg' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  自动剪辑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditEngine('jianying')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    editEngine === 'jianying' ? 'bg-[var(--bg-card)] text-[var(--accent)]' : 'text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  输出剪映草稿
+                </button>
+              </div>
+            )}
             {templateMode !== 'template_run' && (
               <button
                 type="button"
@@ -1386,13 +1669,50 @@ export function Studio({
                 {templateMode === 'template_run'
                   ? batchTopicList.length > 1
                     ? `批量按模板生成 (${batchTopicList.length} 条)`
-                    : '一键按模板生成'
-                  : '开始自动剪辑成片'}
+                    : editEngine === 'jianying' ? '生成并导出剪映草稿' : '一键按模板生成'
+                  : editEngine === 'jianying' && templateMode === 'stock_mix'
+                    ? '生成并导出剪映草稿'
+                    : '开始自动剪辑成片'}
               </button>
             )}
           </div>
         </div>
       )}
+
+      <ViralScoreModal
+        open={viralOpen}
+        onClose={() => setViralOpen(false)}
+        initialRequest={{
+          mode: templateMode,
+          topic,
+          title: douyinTitle || topic,
+          tags: douyinTags,
+          script,
+          targetDurationSec: Number(targetDuration) || 45,
+          styleName: templateMode === 'web_anim' ? animSkills.find((s) => s.id === animSkillID)?.name : style,
+          shots: scenes.map((sc, i) => ({
+            index: i + 1,
+            narration: sc.text,
+            visualPrompt: (sc.visual_keywords || []).join(', '),
+            durationSec: sc.duration_hint_sec || 5,
+          })),
+        }}
+        onApplyOptimized={(patch) => {
+          if (patch.title) setDouyinTitle(patch.title)
+          if (patch.tags && patch.tags.length > 0) setDouyinTags(patch.tags)
+          if (patch.script) setScript(patch.script)
+          if (patch.shots && patch.shots.length > 0) {
+            setScenes(
+              patch.shots.map((s) => ({
+                text: s.narration,
+                visual_keywords: s.visualPrompt ? s.visualPrompt.split(/[,，]/).map((x) => x.trim()).filter(Boolean) : [],
+                duration_hint_sec: s.durationSec || 5,
+              })),
+            )
+          }
+          setInfoBanner('已应用热度迭代优化后的标题与文案，可直接渲染成片')
+        }}
+      />
     </div>
   )
 }

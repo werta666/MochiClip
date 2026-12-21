@@ -115,7 +115,7 @@ func (n *NativeRodPublisher) CheckSetup(_ context.Context) SetupStatus {
 		return SetupStatus{
 			Ready:   false,
 			Backend: n.Name(),
-			Message: "未检测到 Chrome 或 Edge 浏览器，请在偏好设置指定浏览器路径",
+			Message: "未检测到 Chrome 或 Edge 浏览器，请在设置指定浏览器路径",
 		}
 	}
 	return SetupStatus{

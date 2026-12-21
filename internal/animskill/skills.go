@@ -19,7 +19,10 @@ type Skill struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Source       string `json:"source"`
+	Scope        string `json:"scope"`   // web_anim | ai_video | both
+	Family       string `json:"family"`  // e.g. Papercraft 立体纸艺 | Stickman 火柴人代码引擎 | Frame Atlas 画风志
 	Category     string `json:"category"`
+	Preview      string `json:"preview"` // e.g. /style-previews/frame-101.webp
 	Description  string `json:"description"`
 	Instructions string `json:"instructions"`
 	FilePath     string `json:"filePath"`
@@ -46,7 +49,8 @@ func ResolveSkillsDir(dataDir string) (string, error) {
 	return dir, nil
 }
 
-// SyncDefaults copies embedded GitHub animation SKILL.md files to dir when absent (never overwrites user edits).
+// SyncDefaults copies embedded animation SKILL.md files to dir when absent,
+// and refreshes legacy builtin files that are missing scope/preview metadata.
 func SyncDefaults(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -60,8 +64,12 @@ func SyncDefaults(dir string) error {
 			continue
 		}
 		dst := filepath.Join(dir, e.Name())
-		if _, err := os.Stat(dst); err == nil {
-			continue
+		if existing, statErr := os.ReadFile(dst); statErr == nil {
+			txt := string(existing)
+			if strings.Contains(txt, "\npreview:") && strings.Contains(txt, "\nscope:") {
+				continue
+			}
+			// Legacy builtin file without scope/preview: refresh metadata while leaving custom files untouched.
 		}
 		raw, err := fs.ReadFile(defaultSkillsFS, "defaults/"+e.Name())
 		if err != nil {
@@ -153,15 +161,21 @@ func Save(dir string, sk Skill) (Skill, error) {
 	if strings.TrimSpace(sk.Name) == "" {
 		sk.Name = id
 	}
+	if strings.TrimSpace(sk.Scope) == "" {
+		sk.Scope = "both"
+	}
 	if strings.TrimSpace(sk.Category) == "" {
 		sk.Category = "自定义"
 	}
 	fp := filepath.Join(dir, id+".md")
-	content := fmt.Sprintf("---\nid: %s\nname: %s\nsource: %s\ncategory: %s\ndescription: %s\n---\n%s\n",
+	content := fmt.Sprintf("---\nid: %s\nname: %s\nsource: %s\nscope: %s\nfamily: %s\ncategory: %s\npreview: %s\ndescription: %s\n---\n%s\n",
 		sk.ID,
 		singleLine(sk.Name),
 		singleLine(sk.Source),
+		singleLine(sk.Scope),
+		singleLine(sk.Family),
 		singleLine(sk.Category),
+		singleLine(sk.Preview),
 		singleLine(sk.Description),
 		strings.TrimSpace(sk.Instructions),
 	)
@@ -187,6 +201,7 @@ func ParseMarkdown(raw, fallbackID string) Skill {
 	sk := Skill{
 		ID:       fallbackID,
 		Name:     fallbackID,
+		Scope:    "both",
 		Category: "动画",
 	}
 	norm := strings.ReplaceAll(raw, "\r\n", "\n")
@@ -212,10 +227,18 @@ func ParseMarkdown(raw, fallbackID string) Skill {
 					}
 				case "source":
 					sk.Source = v
+				case "scope":
+					if v != "" {
+						sk.Scope = strings.ToLower(v)
+					}
+				case "family":
+					sk.Family = v
 				case "category":
 					if v != "" {
 						sk.Category = v
 					}
+				case "preview":
+					sk.Preview = v
 				case "description":
 					sk.Description = v
 				}

@@ -33,7 +33,7 @@ export function PhonePreview({
   const isPortrait = aspect !== '16:9'
   const sampleText = subtitleSample.trim().split(/[。！？\n]/)[0]?.slice(0, 24) || '早起一小时，开启专注的一天'
   const scaledFont = isPortrait
-    ? Math.max(11, Math.min(18, Math.round(subtitleSize * 0.21)))
+    ? Math.max(12, Math.min(22, Math.round(subtitleSize * 0.27)))
     : Math.max(10, Math.min(15, Math.round(subtitleSize * 0.18)))
 
   const bottomOffsetClass = !isPortrait
@@ -81,10 +81,13 @@ export function PhonePreview({
       <div className="flex w-full items-center justify-center">
         <div
           className={`relative w-full overflow-hidden bg-gradient-to-br from-[#1C1F2B] via-[#172030] to-[#0D1017] ${
-            isPortrait ? 'aspect-[9/16] max-w-[264px] rounded-[24px]' : 'aspect-[16/9] max-w-full rounded-[16px]'
+            isPortrait ? 'aspect-[9/16] max-w-[336px] rounded-[32px] border border-white/12' : 'aspect-[16/9] max-w-full rounded-[16px]'
           }`}
           style={{ boxShadow: 'var(--shadow-phone)' }}
         >
+          {isPortrait && (
+            <div className="pointer-events-none absolute left-1/2 top-2 z-20 h-[14px] w-[72px] -translate-x-1/2 rounded-full bg-black/75" />
+          )}
           {/* Live interactive preview for Mode 2 Web Animation */}
           {(mode === 'web_anim' || (mode === 'template_run' && animHTML)) && animHTML ? (
             <iframe
@@ -93,7 +96,7 @@ export function PhonePreview({
               sandbox="allow-scripts"
               className="pointer-events-none h-full w-full border-0"
             />
-          ) : mode === 'static_audio' ? (
+          ) : mode === 'template_run' && staticStyle ? (
             <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 p-5 text-center">
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0A84FF]/20 via-transparent to-black/50" />
               <div className="relative z-10 flex h-28 w-28 items-center justify-center rounded-2xl border border-white/15 bg-white/12">
@@ -138,8 +141,8 @@ export function PhonePreview({
           )}
 
           {/* Top aspect badge */}
-          <div className="pointer-events-none absolute left-3 right-3 top-2.5 flex items-center justify-between text-[10px] font-medium text-white/60 tabular-nums">
-            <span>{mode === 'web_anim' ? 'HTML Canvas' : mode === 'static_audio' ? 'Audio Visual' : 'Auto Edit'}</span>
+          <div className={`pointer-events-none absolute left-3.5 right-3.5 ${isPortrait ? 'top-3.5' : 'top-2.5'} flex items-center justify-between text-[10px] font-medium text-white/60 tabular-nums`}>
+            <span>{mode === 'web_anim' ? 'HTML Canvas' : mode === 'template_run' && staticStyle ? 'Audio Visual' : 'Auto Edit'}</span>
             <span className="rounded-full bg-black/65 px-2 py-0.5 text-[9.5px] text-white/90">
               {aspect}
             </span>

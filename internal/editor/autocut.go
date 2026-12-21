@@ -11,16 +11,18 @@ import (
 )
 
 type SilenceTrimResult struct {
-	OutputPath       string  `json:"outputPath"`
-	OriginalDuration float64 `json:"originalDuration"`
-	TrimmedDuration  float64 `json:"trimmedDuration"`
-	SavedSec         float64 `json:"savedSec"`
-	CutsCount        int     `json:"cutsCount"`
+	OutputPath       string      `json:"outputPath"`
+	OriginalDuration float64     `json:"originalDuration"`
+	TrimmedDuration  float64     `json:"trimmedDuration"`
+	SavedSec         float64     `json:"savedSec"`
+	CutsCount        int         `json:"cutsCount"`
+	KeptRanges       []TimeRange `json:"keptRanges"`
 }
 
-type timeInterval struct {
-	Start float64
-	End   float64
+// TimeRange represents a half-open [Start, End] span in seconds on the original audio timeline.
+type TimeRange struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
 }
 
 var (
@@ -114,11 +116,12 @@ func TrimSilence(ctx context.Context, ffmpegPath, ffprobePath, inputAudio, outpu
 		TrimmedDuration:  newDur,
 		SavedSec:         saved,
 		CutsCount:        len(silences),
+		KeptRanges:       keepSegs,
 	}, nil
 }
 
-func parseSilenceIntervals(logText string, totalDur float64) []timeInterval {
-	var out []timeInterval
+func parseSilenceIntervals(logText string, totalDur float64) []TimeRange {
+	var out []TimeRange
 	curStart := -1.0
 	for _, line := range strings.Split(logText, "\n") {
 		if m := reSilenceStart.FindStringSubmatch(line); len(m) == 2 {
@@ -129,23 +132,23 @@ func parseSilenceIntervals(logText string, totalDur float64) []timeInterval {
 		if m := reSilenceEnd.FindStringSubmatch(line); len(m) == 2 && curStart >= 0 {
 			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
 				if v > curStart {
-					out = append(out, timeInterval{Start: curStart, End: v})
+					out = append(out, TimeRange{Start: curStart, End: v})
 				}
 				curStart = -1
 			}
 		}
 	}
 	if curStart >= 0 && curStart < totalDur {
-		out = append(out, timeInterval{Start: curStart, End: totalDur})
+		out = append(out, TimeRange{Start: curStart, End: totalDur})
 	}
 	return out
 }
 
-func buildKeepSegments(silences []timeInterval, totalDur, keepPause float64) []timeInterval {
+func buildKeepSegments(silences []TimeRange, totalDur, keepPause float64) []TimeRange {
 	if len(silences) == 0 {
-		return []timeInterval{{Start: 0, End: totalDur}}
+		return []TimeRange{{Start: 0, End: totalDur}}
 	}
-	var keep []timeInterval
+	var keep []TimeRange
 	cursor := 0.0
 	halfPause := keepPause / 2.0
 
@@ -156,7 +159,7 @@ func buildKeepSegments(silences []timeInterval, totalDur, keepPause float64) []t
 			segEnd = s.End
 		}
 		if segEnd-cursor > 0.06 {
-			keep = append(keep, timeInterval{Start: cursor, End: segEnd})
+			keep = append(keep, TimeRange{Start: cursor, End: segEnd})
 		}
 		nextStart := s.End - halfPause
 		if nextStart < segEnd {
@@ -165,12 +168,12 @@ func buildKeepSegments(silences []timeInterval, totalDur, keepPause float64) []t
 		cursor = nextStart
 	}
 	if totalDur-cursor > 0.06 {
-		keep = append(keep, timeInterval{Start: cursor, End: totalDur})
+		keep = append(keep, TimeRange{Start: cursor, End: totalDur})
 	}
 	return keep
 }
 
-func sumIntervals(list []timeInterval) float64 {
+func sumIntervals(list []TimeRange) float64 {
 	var s float64
 	for _, iv := range list {
 		s += iv.End - iv.Start

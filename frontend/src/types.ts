@@ -1,6 +1,20 @@
-export type NavKey = 'studio' | 'aigen' | 'templates' | 'voice' | 'library' | 'analytics' | 'publish' | 'settings'
+export type NavKey =
+  | 'studio'
+  | 'history'
+  | 'analyzer'
+  | 'viewpoints'
+  | 'cover'
+  | 'asr'
+  | 'jianying'
+  | 'aigen'
+  | 'templates'
+  | 'voice'
+  | 'library'
+  | 'analytics'
+  | 'publish'
+  | 'settings'
 export type SafeZone = 'none' | 'douyin' | 'xiaohongshu'
-export type StudioTemplateMode = 'template_run' | 'stock_mix' | 'web_anim' | 'static_audio' | 'post_studio'
+export type StudioTemplateMode = 'template_run' | 'stock_mix' | 'web_anim' | 'ai_video' | 'post_studio'
 
 export interface AppSettings {
   llmProvider: string
@@ -11,7 +25,7 @@ export interface AppSettings {
   pixabayAPIKey: string
   localMaterialDir: string
   autoDownloadDir: string
-  ttsProvider: 'edge' | 'openai' | 'local_sapi' | 'custom_http'
+  ttsProvider: 'edge' | 'openai' | 'local_sapi' | 'custom_http' | 'jianying_sami'
   ttsVoice: string
   ttsRate: string
   ttsPitch: string
@@ -44,6 +58,19 @@ export interface AppSettings {
   maxDelaySec: number
   dailyLimitPerAccount: number
   proxyURL: string
+  jianyingDraftDir: string
+  jianyingDeviceID: string
+  jianyingIID: string
+  asrEngine: 'api' | 'local_funasr' | string
+  asrAPIURL: string
+  asrAPIKey: string
+  asrModel: string
+  asrPythonPath: string
+  asrModelDir: string
+  asrConcurrency: number
+  coverSkillDir?: string
+  mcpHTTPEnabled: boolean
+  mcpHTTPPort: number
   theme: 'light' | 'dark' | 'system'
 }
 
@@ -212,7 +239,10 @@ export interface AnimSkill {
   id: string
   name: string
   source: string
+  scope?: 'web_anim' | 'ai_video' | 'both'
+  family?: string
   category: string
+  preview?: string
   description: string
   instructions: string
   filePath: string
@@ -223,6 +253,7 @@ export interface TemplateConfig {
   templateMode: 'stock_mix' | 'web_anim' | 'static_audio'
   animStyle: string
   animSkillID: string
+  aiPageGenerate?: boolean
   customHTML: string
   staticStyle: string
   transition: string
@@ -520,6 +551,7 @@ export interface PublishJobDTO {
 
 export interface GenerateRequest {
   taskID?: string
+  historyID?: string
   templateMode: 'stock_mix' | 'web_anim' | 'static_audio'
   topic: string
   style: string
@@ -541,6 +573,7 @@ export interface GenerateRequest {
   bgmPath: string
   bgmVolume: number
   aspect: string
+  editEngine?: 'ffmpeg' | 'jianying'
   materialSource: string
   localMaterialDir: string
   transition: string
@@ -550,6 +583,7 @@ export interface GenerateRequest {
   videoClipDurationSec?: number
   animStyle: string
   animSkillID?: string
+  aiPageGenerate?: boolean
   customHTML: string
   animFPS: number
   staticStyle: string
@@ -559,4 +593,640 @@ export interface GenerateRequest {
   subtitleSize: number
   subtitleColor: string
   subtitleSafeZone: SafeZone
+}
+
+export interface AIVideoAssetDTO {
+  id: string
+  name: string
+  kind: 'character' | 'scene' | 'prop'
+  prompt: string
+  needed: boolean
+  imagePath: string
+  imageURL: string
+  status: 'idle' | 'running' | 'success' | 'failed'
+  errorMsg: string
+}
+
+export interface AIVideoShotDTO {
+  id: string
+  index: number
+  narration: string
+  keyframePrompt: string
+  keyframePath: string
+  keyframeURL: string
+  keyframeStatus: 'idle' | 'running' | 'success' | 'failed'
+  keyframeError: string
+  videoPrompt: string
+  durationSec: number
+  spokenDurationSec: number
+  refAssetIDs: string[]
+  audioPrompt: string
+  audioRefPath: string
+  audioRefURL: string
+  continuityFromPrev: boolean
+  continuityReason: string
+  enabled: boolean
+  videoPath: string
+  videoURL: string
+  thumbPath: string
+  thumbURL: string
+  status: 'idle' | 'waiting_prev' | 'running' | 'success' | 'failed'
+  progressNote: string
+  errorMsg: string
+}
+
+export interface AIVideoPlanDTO {
+  projectID: string
+  styleBible: string
+  script: string
+  douyinTitle: string
+  douyinTags: string[]
+  xhsTitle: string
+  xhsTags: string[]
+  assets: AIVideoAssetDTO[]
+  shots: AIVideoShotDTO[]
+}
+
+export interface AIVideoProgressEvent {
+  taskID: string
+  projectID: string
+  kind: 'asset' | 'keyframe' | 'shot' | 'compose' | 'batch_done'
+  itemID: string
+  status: 'waiting_prev' | 'running' | 'success' | 'failed' | 'cancelled'
+  note: string
+  mediaPath: string
+  mediaURL: string
+  thumbPath: string
+  thumbURL: string
+  error: string
+  percent: number
+}
+
+export interface AIVideoProjectStateDTO {
+  projectID: string
+  topic: string
+  customPrompt: string
+  copySkillID: string
+  styleSkillID: string
+  targetDuration: string
+  clipDuration: string
+  aspect: string
+  mediaSize: string
+  imageModelID: string
+  videoModelID: string
+  audioFusionEnabled: boolean
+  audioMode: 'tts' | 'file'
+  externalAudioPath: string
+  voice: string
+  rateNum: number
+  bgmPath: string
+  bgmVolume: number
+  autoTrimSilence: boolean
+  subtitleEnabled: boolean
+  subtitleSize: number
+  subtitleColor: string
+  safeZone: SafeZone
+  transition: string
+  styleBible: string
+  script: string
+  douyinTitle: string
+  douyinTags: string[]
+  xhsTitle: string
+  xhsTags: string[]
+  assets: AIVideoAssetDTO[]
+  shots: AIVideoShotDTO[]
+  updatedAt: string
+}
+
+export interface CreationHistoryDTO {
+  id: string
+  mode: StudioTemplateMode | 'video_analyze' | 'asr'
+  title: string
+  status: 'draft' | 'running' | 'completed' | 'failed'
+  progressPct: number
+  progressNote: string
+  payloadJSON: string
+  outputVideoID: string
+  outputPath: string
+  thumbPath: string
+  createdAt: string
+  updatedAt: string
+  thumbURL: string
+  outputURL: string
+  assetsReady: boolean
+  assetsSummary: string
+}
+
+export interface ViralShotInput {
+  index: number
+  narration: string
+  visualPrompt: string
+  durationSec: number
+}
+
+export interface ViralVideoMetrics {
+  durationSec: number
+  shotCount: number
+  avgShotSec: number
+  meanVolumeDB: number
+  silenceRatio: number
+}
+
+export interface ViralEvalRequest {
+  mode: string
+  topic: string
+  title: string
+  tags: string[]
+  script: string
+  targetDurationSec: number
+  styleName?: string
+  shots: ViralShotInput[]
+}
+
+export interface ViralDimension {
+  key: string
+  name: string
+  score: number
+  weight: number
+  comment: string
+}
+
+export interface RetentionPoint {
+  sec: number
+  retention: number
+  phase: string
+  risk: 'ok' | 'warn' | 'danger' | string
+  note: string
+}
+
+export interface ViralPacingMetrics {
+  totalChars: number
+  durationSec: number
+  charsPerSec: number
+  hook3sChars: number
+  shotCount: number
+  avgShotSec: number
+  meanVolumeDB: number
+  silenceRatio: number
+  hasVideoInspect: boolean
+  usedVideoTransfer?: boolean
+}
+
+export interface ViralScoreReport {
+  overallScore: number
+  predictedTier: string
+  predictedCompletionRate?: number
+  predicted5sBounceRate?: number
+  retentionModel?: string
+  retentionCurve?: RetentionPoint[]
+  summary: string
+  dimensions: ViralDimension[]
+  metrics: ViralPacingMetrics
+  fatalFlaws: string[]
+  actionableFixes: string[]
+}
+
+export interface BGMTrack {
+  id: string
+  name: string
+  category: string
+  filePath: string
+  durationSec: number
+  sizeBytes: number
+  tags: string
+  createdAt: string
+}
+
+export interface CoverSkillEnvStatus {
+  found: boolean
+  baseDir: string
+  royCoverPy: string
+  templateHTML: string
+  shotCJS: string
+  builtInReady: boolean
+  requiresImage: boolean
+  summary: string
+  missing: string[]
+}
+
+export interface CoverCopyResult {
+  title: string
+  subtitle: string
+  enTagline: string
+  tag: string
+  brand: string
+}
+
+export interface SaveCoverResult {
+  filePath: string
+  fileName: string
+  url: string
+}
+
+export interface ViralOptimizeRound {
+  round: number
+  score: number
+  delta: number
+  report: ViralScoreReport
+  changesSummary: string
+  title: string
+  tags: string[]
+  script: string
+  shots: ViralShotInput[]
+}
+
+export interface ViralOptimizeResult {
+  initialScore: number
+  finalScore: number
+  targetScore: number
+  reachedTarget: boolean
+  rounds: ViralOptimizeRound[]
+  bestTitle: string
+  bestTags: string[]
+  bestScript: string
+  bestShots: ViralShotInput[]
+}
+
+export interface PhysicalTelemetry {
+  durationSec: number
+  width: number
+  height: number
+  fps: number
+  aspect: string
+  hasAudio: boolean
+  shotCount: number
+  avgShotSec: number
+  first3sCuts: number
+  cutTimestamps: number[]
+  meanVolumeDB: number
+  silenceRatio: number
+  pacingLabel: string
+}
+
+export interface KeyframeItem {
+  index: number
+  timeSec: number
+  imagePath: string
+  imageURL: string
+}
+
+export interface BreakdownShot {
+  index: number
+  startSec: number
+  endSec: number
+  durationSec: number
+  beatRole: string
+  visualDesc: string
+  narration: string
+  onScreenText: string
+  cameraMotion: string
+  audioCue: string
+}
+
+export interface VideoBreakdownReport {
+  title: string
+  transcript: string
+  hook3sAnalysis: string
+  narrativeFormula: string
+  contentHighlights: string[]
+  visualStyleTraits: string[]
+  editingPacingTraits: string[]
+  bgmMood: string
+  viralReasons: string[]
+  emotionCurve: string
+  shots: BreakdownShot[]
+}
+
+export interface CloneSourceDNA {
+  hookFormula: string
+  narrativeStructure: string
+  avgShotSec: number
+  pacingStyle: string
+  visualStyle: string
+  bgmMood: string
+  recommendedMode: string
+  recommendedSkillID: string
+}
+
+export interface CloneAsset {
+  id: string
+  name: string
+  kind: 'character' | 'scene' | 'prop'
+  prompt: string
+}
+
+export interface CloneShot {
+  index: number
+  startSec: number
+  endSec: number
+  durationSec: number
+  beatRole: string
+  narration: string
+  onScreenText: string
+  cameraMotion: string
+  keyframePrompt: string
+  videoPrompt: string
+  visualKeywords: string[]
+  continuityFromPrev: boolean
+  audioCue: string
+}
+
+export interface VideoCloneBlueprint {
+  schemaVersion: string
+  sourceDNA: CloneSourceDNA
+  remake: {
+    topic: string
+    aspect: string
+    targetDurationSec: number
+    douyinTitle: string
+    douyinTags: string[]
+    xhsTitle: string
+    xhsTags: string[]
+    fullScript: string
+    styleBible: string
+    assets: CloneAsset[]
+    shots: CloneShot[]
+  }
+}
+
+export interface VideoAnalysisResult {
+  id: string
+  sourcePath: string
+  fileName: string
+  createdAt: string
+  telemetry: PhysicalTelemetry
+  keyframes: KeyframeItem[]
+  transcriptSource: string
+  visionMode?: 'base64_video' | 'base64_frames' | 'text_fallback' | 'no_frames'
+  framesSentCount?: number
+  base64TotalKB?: number
+  breakdown: VideoBreakdownReport
+  remakeEnabled: boolean
+  remakeTopic: string
+  cloneBlueprint?: VideoCloneBlueprint
+  cloneJSON: string
+  warnings: string[]
+}
+
+export interface AppToast {
+  id: string
+  kind: 'success' | 'error' | 'info'
+  title: string
+  message: string
+  actionLabel?: string
+  onAction?: () => void
+  secondaryLabel?: string
+  onSecondaryAction?: () => void
+}
+
+export interface SkillImportError {
+  file: string
+  reason: string
+}
+
+export interface SkillImportReport {
+  total: number
+  imported: number
+  skipped: number
+  errors: SkillImportError[]
+  importedIDs: string[]
+}
+
+export interface DouyinDownloadResult {
+  filePath: string
+  fileName: string
+  sourceURL: string
+  resolvedURL: string
+  sizeBytes: number
+  awemeID: string
+}
+
+export interface ViewpointLibrary {
+  id: string
+  name: string
+  positioning: string
+  boundaries: string
+  itemFormat: string
+  description: string
+  itemCount: number
+  usedCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ViewpointItem {
+  id: string
+  libraryID: string
+  groupLabel: string
+  sortOrder: number
+  title: string
+  content: string
+  hook: string
+  trivia: string
+  status: 'pending' | 'used'
+  linkedVideoID: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface GenerateViewpointsRequest {
+  topic: string
+  positioning: string
+  boundaries: string
+  itemFormat: string
+  groupLabels: string[]
+  countPerGroup: number
+  extraPrompt: string
+}
+
+export interface ASRJob {
+  id: string
+  sourcePath: string
+  fileName: string
+  engine: string
+  model: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  progressPct: number
+  durationSec: number
+  transcript: string
+  srtContent: string
+  outputTxtPath: string
+  outputSrtPath: string
+  errorMsg: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ASRProgressEvent {
+  jobID: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  percent: number
+  fileName: string
+  transcript: string
+  error: string
+}
+
+export interface ASRModelEnvStatus {
+  pythonPath: string
+  pythonVersion: string
+  pythonOK: boolean
+  pythonVersionWarn: string
+  funasrInstalled: boolean
+  modelscopeInstalled: boolean
+  torchInstalled: boolean
+  modelDir: string
+  modelDirASCII: boolean
+  senseVoiceFound: boolean
+  senseVoicePath: string
+  vadFound: boolean
+  vadPath: string
+  ready: boolean
+  summary: string
+}
+
+export interface ASRInstallEvent {
+  percent: number
+  message: string
+  done: boolean
+  error: string
+}
+
+export interface JianyingStatusDTO {
+  draftsRoot: string
+  draftsRootExists: boolean
+  deviceID: string
+  iid: string
+  configFound: boolean
+  configSource: string
+  speakerCount: number
+}
+
+export interface JianyingUpdateResult {
+  updatedCount: number
+  backupPath: string
+}
+
+export interface DraftSummary {
+  name: string
+  path: string
+  contentPath: string
+  modifiedAt: string
+  isEncrypted: boolean
+  trackCount: number
+  segmentCount: number
+  durationSec: number
+}
+
+export interface TrackSummary {
+  id: string
+  name: string
+  type: string
+  segmentCount: number
+}
+
+export interface DraftTextItem {
+  index: number
+  materialID: string
+  text: string
+  type: string
+}
+
+export interface DraftInspection {
+  name: string
+  path: string
+  contentPath: string
+  metaPath: string
+  isEncrypted: boolean
+  decrypted: boolean
+  warning?: string
+  trackCount: number
+  segmentCount: number
+  durationSec: number
+  tracks: TrackSummary[]
+  materialCounts: Record<string, number>
+  texts: DraftTextItem[]
+  content?: unknown
+  meta?: unknown
+}
+
+export interface TextEdit {
+  materialID: string
+  index: number
+  text: string
+}
+
+export interface DraftMediaClip {
+  path: string
+  isImage: boolean
+  durationSec: number
+  startSec: number
+  width: number
+  height: number
+}
+
+export interface DraftAudioTrack {
+  path: string
+  durationSec: number
+  startSec: number
+  volume: number
+  name: string
+}
+
+export interface DraftSubtitleLine {
+  text: string
+  startSec: number
+  endSec: number
+}
+
+export interface DraftParagraph {
+  text: string
+  audioPath: string
+  durationSec: number
+}
+
+export interface ExportDraftRequest {
+  rootDir: string
+  draftName: string
+  width: number
+  height: number
+  fps: number
+  overwrite: boolean
+  gapMs: number
+  videoClips: DraftMediaClip[]
+  voiceAudio?: DraftAudioTrack | null
+  bgmAudio?: DraftAudioTrack | null
+  paragraphs?: DraftParagraph[]
+  subtitles?: DraftSubtitleLine[]
+  ffprobePath?: string
+}
+
+export interface ExportDraftResult {
+  draftName: string
+  draftPath: string
+  infoPath: string
+  contentPath: string
+  metaPath: string
+  durationSec: number
+  trackCount: number
+  segmentCount: number
+  subtitleCount: number
+}
+
+export interface SpeakerOption {
+  id: string
+  name: string
+  language: string
+  gender: string
+  style: string
+}
+
+export interface MCPStatusDTO {
+  exePath: string
+  httpEnabled: boolean
+  httpPort: number
+  httpURL: string
+  httpRunning: boolean
+  toolCount: number
+  stdioConfigJSON: string
+  httpConfigJSON: string
 }

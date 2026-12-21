@@ -2,7 +2,10 @@
 id: motion-graphics-pro
 name: 现代动态图形 (Motion Graphics Pro)
 source: remotion-dev/skills & Liamrjohnston/remotion-motion-graphics-skill
+scope: web_anim
+family: 高 Star 科普与动效
 category: 动态图形
+preview: /style-previews/motion-graphics-pro.webp
 description: 遵循 Remotion 专业动效规范：弹性缓动、节拍分镜、视觉层级与安全区留白
 ---
 You are a senior motion graphics director applying Remotion best practices inside a deterministic single-file HTML5 Canvas animation:

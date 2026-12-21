@@ -1,6 +1,12 @@
 import type {
   AIGenMessageDTO,
   AIGenTaskRequest,
+  AIVideoAssetDTO,
+  AIVideoPlanDTO,
+  AIVideoProjectStateDTO,
+  AIVideoShotDTO,
+  ASRJob,
+  ASRModelEnvStatus,
   AccountAIReport,
   AccountAnalyticsDTO,
   AccountRecord,
@@ -9,14 +15,28 @@ import type {
   AnimSkill,
   AppSettings,
   AssemblePreview,
+  BGMTrack,
   CopySkill,
+  CoverCopyResult,
+  CoverSkillEnvStatus,
+  CreationHistoryDTO,
   DouhotStatus,
+  DouyinDownloadResult,
+  DraftInspection,
+  DraftSummary,
+  ExportDraftRequest,
+  ExportDraftResult,
   ExportVoiceResult,
   ExportedAudioDTO,
   GenerateRequest,
+  GenerateViewpointsRequest,
   HotTrendItem,
+  JianyingStatusDTO,
+  JianyingUpdateResult,
   LLMModel,
+  MCPStatusDTO,
   MediaEnv,
+  SaveCoverResult,
   MediaModel,
   MediaModelTestResult,
   MediaRefDTO,
@@ -29,9 +49,18 @@ import type {
   PublisherSetup,
   ScriptPlan,
   SizePreset,
+  SkillImportReport,
   SlideCard,
+  SpeakerOption,
+  TextEdit,
   VideoDTO,
+  VideoAnalysisResult,
   VideoTemplate,
+  ViewpointItem,
+  ViewpointLibrary,
+  ViralEvalRequest,
+  ViralOptimizeResult,
+  ViralScoreReport,
   VoiceOption,
   VoicePreviewResult,
 } from './types'
@@ -48,6 +77,8 @@ interface WailsApp {
   SelectDirectory: (title: string, defaultDir: string) => Promise<string>
   SelectAudioFile: () => Promise<string>
   SelectImageFile: () => Promise<string>
+  SelectVideoFile: () => Promise<string>
+  SaveTextFile: (defaultName: string, content: string) => Promise<string>
   SelectMediaFiles: (kind: 'image' | 'video' | 'audio') => Promise<string[]>
   ImportMediaRefs: (paths: string[], kind: 'image' | 'video' | 'audio') => Promise<MediaRefDTO[]>
   SelectExecutable: (title: string) => Promise<string>
@@ -88,11 +119,98 @@ interface WailsApp {
   GenerateScript: (req: {
     topic: string
     style: string
+    mode?: string
     copySkillID?: string
     language: string
     targetDurationSec: number
     customPrompt: string
   }) => Promise<ScriptPlan>
+  GetAudioPreviewURL: (absPath: string) => Promise<string>
+  PlanAIVideoStoryboard: (req: {
+    topic: string
+    language: string
+    targetDurationSec: number
+    clipDurationSec: number
+    videoModelID: string
+    copySkillID: string
+    styleSkillID: string
+    audioFusionEnabled: boolean
+    customPrompt: string
+  }) => Promise<AIVideoPlanDTO>
+  GenerateAIVideoAssets: (projectID: string, imageModelID: string, size: string, assets: AIVideoAssetDTO[]) => Promise<AIVideoAssetDTO[]>
+  GenerateSingleAIVideoAsset: (projectID: string, imageModelID: string, size: string, asset: AIVideoAssetDTO) => Promise<AIVideoAssetDTO>
+  GenerateSingleAIVideoKeyframe: (
+    projectID: string,
+    imageModelID: string,
+    size: string,
+    styleBible: string,
+    assets: AIVideoAssetDTO[],
+    shot: AIVideoShotDTO,
+  ) => Promise<AIVideoShotDTO>
+  GenerateAIVideoKeyframes: (
+    projectID: string,
+    imageModelID: string,
+    size: string,
+    styleBible: string,
+    assets: AIVideoAssetDTO[],
+    shots: AIVideoShotDTO[],
+    force: boolean,
+  ) => Promise<AIVideoShotDTO[]>
+  MeasureAIVideoShotDurations: (
+    projectID: string,
+    shots: AIVideoShotDTO[],
+    voice: string,
+    rate: string,
+    minSec: number,
+    maxSec: number,
+  ) => Promise<AIVideoShotDTO[]>
+  SaveAIVideoProject: (proj: AIVideoProjectStateDTO) => Promise<void>
+  ListAIVideoProjects: () => Promise<AIVideoProjectStateDTO[]>
+  DeleteAIVideoProject: (id: string) => Promise<void>
+  SynthesizeAIVideoShotAudio: (projectID: string, shotID: string, text: string, voice: string, rate: string) => Promise<{ path: string; audioURL: string }>
+  BatchGenerateAIVideoShots: (req: {
+    projectID: string
+    videoModelID: string
+    size: string
+    styleBible: string
+    assets: AIVideoAssetDTO[]
+    shots: AIVideoShotDTO[]
+    forceRegenerate?: boolean
+  }) => Promise<string>
+  GenerateSingleAIVideoShot: (req: {
+    projectID: string
+    videoModelID: string
+    size: string
+    styleBible: string
+    assets: AIVideoAssetDTO[]
+    shot: AIVideoShotDTO
+    prevVideoPath: string
+  }) => Promise<AIVideoShotDTO>
+  ComposeAIVideoProject: (req: {
+    projectID: string
+    topic: string
+    script: string
+    douyinTitle: string
+    douyinTags: string[]
+    xhsTitle: string
+    xhsTags: string[]
+    aspect: string
+    editEngine?: 'ffmpeg' | 'jianying'
+    transition: string
+    audioFusionEnabled: boolean
+    audioMode: 'tts' | 'file'
+    externalAudioPath: string
+    autoTrimSilence: boolean
+    voice: string
+    rate: string
+    bgmPath: string
+    bgmVolume: number
+    subtitleEnabled: boolean
+    subtitleSize: number
+    subtitleColor: string
+    subtitleSafeZone: string
+    shots: AIVideoShotDTO[]
+  }) => Promise<{ id: string }>
   ListVoices: () => Promise<VoiceOption[]>
   FetchOnlineEdgeVoices: () => Promise<VoiceOption[]>
   PreviewVoice: (text: string, provider: string, voice: string, rate: string) => Promise<VoicePreviewResult>
@@ -127,6 +245,14 @@ interface WailsApp {
     externalAudioPath: string,
     copySkillID?: string,
     safeZoneOverride?: string,
+  ) => Promise<string>
+  StartBatchTemplateGenerateWithEngine: (
+    templateID: string,
+    topics: string[],
+    externalAudioPath: string,
+    copySkillID?: string,
+    safeZoneOverride?: string,
+    editEngine?: 'ffmpeg' | 'jianying',
   ) => Promise<string>
   ReloginAccount: (accountID: string) => Promise<AccountRecord>
   GeneratePostContent: (req: {
@@ -189,6 +315,68 @@ interface WailsApp {
   }) => Promise<PublishJobDTO>
   CancelPublishJob: (jobID: string) => Promise<void>
   RunPublishJobNow: (jobID: string) => Promise<void>
+  SaveCreationDraft: (id: string, mode: string, title: string, status: string, payloadJSON: string) => Promise<CreationHistoryDTO>
+  ListCreationHistory: (statusFilter: string, modeFilter: string) => Promise<CreationHistoryDTO[]>
+  DeleteCreationHistory: (id: string) => Promise<void>
+  OpenHistoryAssetsDir: (id: string) => Promise<void>
+  EvaluateViralScore: (req: ViralEvalRequest, videoPath: string) => Promise<ViralScoreReport>
+  AutoOptimizeViralContent: (
+    req: ViralEvalRequest & { targetScore: number; maxRounds: number },
+    videoPath: string,
+  ) => Promise<ViralOptimizeResult>
+  AnalyzeReferenceVideo: (req: {
+    videoPath: string
+    enableRemake: boolean
+    remakeTopic: string
+    manualTranscript: string
+    enableASR: boolean
+    asrBaseURL: string
+    asrAPIKey: string
+    asrModel: string
+    maxFrames: number
+    transferMode?: 'frames' | 'video'
+  }) => Promise<VideoAnalysisResult>
+  ListVideoAnalyses: () => Promise<VideoAnalysisResult[]>
+  DeleteVideoAnalysis: (id: string) => Promise<void>
+  SelectSkillFiles: () => Promise<string[]>
+  ImportSkillsFromFiles: (paths: string[], target: 'anim' | 'copy') => Promise<SkillImportReport>
+  ImportSkillsFromDir: (dir: string, target: 'anim' | 'copy') => Promise<SkillImportReport>
+  DownloadHotTrendVideo: (targetURL: string, titleHint: string, accountID: string) => Promise<DouyinDownloadResult>
+  ListViewpointLibraries: () => Promise<ViewpointLibrary[]>
+  SaveViewpointLibrary: (lib: ViewpointLibrary) => Promise<ViewpointLibrary>
+  DeleteViewpointLibrary: (id: string) => Promise<void>
+  ListViewpointItems: (libraryID: string, groupLabel: string, status: string) => Promise<ViewpointItem[]>
+  SaveViewpointItem: (it: ViewpointItem) => Promise<ViewpointItem>
+  UpdateViewpointItemStatus: (id: string, status: string, linkedVideoID: string) => Promise<void>
+  DeleteViewpointItem: (id: string) => Promise<void>
+  GenerateViewpointsAI: (req: GenerateViewpointsRequest, libraryID: string) => Promise<ViewpointLibrary>
+  ImportViewpointsMarkdown: (md: string, libraryName: string) => Promise<ViewpointLibrary>
+  ExportViewpointsMarkdown: (libraryID: string) => Promise<string>
+  StartASRJobs: (paths: string[], engine: string, model: string) => Promise<ASRJob[]>
+  DetectLocalASREnv: (pythonPath: string, modelDir: string) => Promise<ASRModelEnvStatus>
+  InstallLocalASREnv: (pythonPath: string, modelDir: string) => Promise<ASRModelEnvStatus>
+  ListASRJobs: () => Promise<ASRJob[]>
+  DeleteASRJob: (id: string) => Promise<void>
+  ExportASRSubtitle: (id: string, format: 'txt' | 'srt') => Promise<string>
+  GetJianyingStatus: () => Promise<JianyingStatusDTO>
+  ListJianyingDrafts: (root: string) => Promise<DraftSummary[]>
+  InspectJianyingDraft: (draftPath: string) => Promise<DraftInspection>
+  UpdateJianyingDraftTexts: (draftPath: string, edits: TextEdit[]) => Promise<JianyingUpdateResult>
+  ExportToJianyingDraft: (req: ExportDraftRequest) => Promise<ExportDraftResult>
+  ListJianyingSpeakers: () => Promise<SpeakerOption[]>
+  PreviewJianyingVoice: (text: string, speaker: string) => Promise<VoicePreviewResult>
+  GetMCPStatus: () => Promise<MCPStatusDTO>
+  RestartMCPHTTPServerIfNeeded: () => Promise<void>
+  ListBGMTracks: () => Promise<BGMTrack[]>
+  ImportBGMTracks: () => Promise<BGMTrack[]>
+  ImportBGMFile: (srcPath: string, name: string, category: string, tags: string) => Promise<BGMTrack>
+  UpdateBGMTrack: (id: string, name: string, category: string, tags: string) => Promise<BGMTrack>
+  DeleteBGMTrack: (id: string) => Promise<void>
+  OpenBGMDir: () => Promise<void>
+  DetectCoverSkillEnv: (configuredDir: string) => Promise<CoverSkillEnvStatus>
+  GenerateCoverCopy: (topic: string, script: string, preset: string) => Promise<CoverCopyResult>
+  SaveCoverPNG: (dataURL: string, fileName: string, targetDir: string) => Promise<SaveCoverResult>
+  OpenCoversDir: () => Promise<void>
 }
 
 interface WailsRuntime {
