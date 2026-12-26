@@ -32,6 +32,7 @@ import type {
   AccountSnapshot,
   DouhotStatus,
   HotTrendItem,
+  OpsRecommendation,
   PlatformSpec,
   WorksReviewReport,
 } from '../types'
@@ -114,6 +115,7 @@ export function Analytics({ onGoPublish, onUseTopic, onSendVideoToASR }: Analyti
   const [selectedID, setSelectedID] = useState<string>('')
   const [data, setData] = useState<AccountAnalyticsDTO | null>(null)
   const [reports, setReports] = useState<Record<string, AccountAIReport>>({})
+  const [opsRec, setOpsRec] = useState<OpsRecommendation | null>(null)
   const [loading, setLoading] = useState(false)
   const [syncingID, setSyncingID] = useState<string | null>(null)
   const [analyzingType, setAnalyzingType] = useState<'account' | 'works' | null>(null)
@@ -179,10 +181,12 @@ export function Analytics({ onGoPublish, onUseTopic, onSendVideoToASR }: Analyti
     setLoading(true)
     setErrorMsg('')
     try {
-      const [dto, reps] = await Promise.all([
+      const [dto, reps, ops] = await Promise.all([
         app()?.GetAccountAnalytics(accountID),
         app()?.GetAccountAIReports(accountID).catch(() => []) ?? [],
+        app()?.GetAccountOpsRecommendations(accountID).catch(() => null) ?? null,
       ])
+      if (ops) setOpsRec(ops)
       if (dto) {
         setData(dto)
         if (dto.snapshot) {
@@ -1168,6 +1172,51 @@ export function Analytics({ onGoPublish, onUseTopic, onSendVideoToASR }: Analyti
                     )}
                   </section>
                 </div>
+
+                {/* Post-publish Ops Diagnostics (TOP3 Pin / Low-play Cleanup / High-bounce Remake) */}
+                {opsRec && (opsRec.top3Pin.length > 0 || opsRec.lowPerform.length > 0 || opsRec.remakeHook.length > 0) && (
+                  <section className="apple-card grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <div className="text-[12.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        TOP3 置顶与换三联封面建议
+                      </div>
+                      {opsRec.top3Pin.map((w, i) => (
+                        <div key={w.workID} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px]">
+                          <span className="truncate">{i + 1}. {w.title || w.workID}</span>
+                          <span className="shrink-0 tabular-nums text-[var(--ink-secondary)]">{formatNum(w.playCount)} 播</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[12.5px] font-semibold text-amber-600 dark:text-amber-400">
+                        低播待优化/清理候选（中位 {formatNum(opsRec.medianPlays)}）
+                      </div>
+                      {opsRec.lowPerform.length === 0 ? (
+                        <div className="text-[11.5px] text-[var(--ink-tertiary)]">暂无明显低播作品</div>
+                      ) : opsRec.lowPerform.slice(0, 4).map((w) => (
+                        <div key={w.workID} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px]">
+                          <span className="truncate">{w.title || w.workID}</span>
+                          <span className="shrink-0 tabular-nums text-[var(--ink-tertiary)]">{formatNum(w.playCount)} 播</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[12.5px] font-semibold text-red-500">
+                        高跳出/低完播建议重写钩子
+                      </div>
+                      {opsRec.remakeHook.length === 0 ? (
+                        <div className="text-[11.5px] text-[var(--ink-tertiary)]">暂无触发阈值的作品</div>
+                      ) : opsRec.remakeHook.slice(0, 4).map((w) => (
+                        <div key={w.workID} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px]">
+                          <span className="truncate">{w.title || w.workID}</span>
+                          <button type="button" onClick={() => onUseTopic(w.title)} className="shrink-0 text-[10.5px] text-[var(--accent)] hover:underline">
+                            重制
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
                 {/* Works Table */}
                 <section className="apple-card overflow-hidden">

@@ -823,6 +823,221 @@ export interface SaveCoverResult {
   url: string
 }
 
+export type CoverPresetID =
+  | 'h_16x9_safe'
+  | 'h_16x9_cinema'
+  | 'h_16x9_vs_split'
+  | 'h_16x9_tech_grid'
+  | 'v_3x4_red'
+  | 'v_3x4_magazine'
+  | 'v_3x4_yellow_bold'
+  | 'v_minimal_card'
+
+export type CoverMotifID = 'none' | 'grid' | 'glow' | 'stripes' | 'frame' | 'diagonal' | 'filmbars' | 'dots'
+
+export interface CoverDesignSpec {
+  preset: CoverPresetID | string
+  bg1: string
+  bg2: string
+  bg3: string
+  accentColor: string
+  titleColor: string
+  strokeColor: string
+  subColor: string
+  motif: CoverMotifID | string
+  titleAlign: 'left' | 'center' | string
+  titleScale: number
+  strokeWidth: number
+  watermarkText: string
+  designNote?: string
+  title: string
+  subtitle: string
+  enTagline: string
+  tag: string
+  brand: string
+}
+
+export interface CoverTemplate {
+  id: string
+  name: string
+  category: string
+  aspect: string
+  configJSON: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface BatchCloneJianyingRequest {
+  templateDir: string
+  rootDir?: string
+  namePrefix: string
+  scripts: string[]
+  voice?: string
+  rate?: string
+  gapMs: number
+  bgmPath?: string
+  bgmVolume?: number
+  enableTTS: boolean
+  overwrite: boolean
+}
+
+export interface BatchCloneJianyingResult {
+  created: ExportDraftResult[]
+  errors: string[]
+}
+
+export interface CreatorVideoItem {
+  awemeID: string
+  title: string
+  shareURL: string
+  coverURL: string
+  playURL: string
+  likeCount: number
+  commentCount: number
+  shareCount: number
+  durationSec: number
+  publishedAt: number
+  authorName: string
+}
+
+export interface BatchDownloadResult {
+  downloaded: DouyinDownloadResult[]
+  skipped: number
+  errors: string[]
+}
+
+export interface CloudAssetItem {
+  kind: 'music' | 'sfx' | 'text_style' | string
+  id: string
+  title: string
+  durationSec: number
+  categories: string
+  url: string
+}
+
+export interface CloudLibrarySnapshot {
+  sourceDir: string
+  found: boolean
+  music: CloudAssetItem[]
+  sfx: CloudAssetItem[]
+  textStyles: CloudAssetItem[]
+}
+
+export interface EditRule {
+  id: string
+  name: string
+  description: string
+  width: number
+  height: number
+  fps: number
+  tailPadSec: number
+  gapMs: number
+  minClipSec: number
+  maxClipSec: number
+  voiceRate: string
+  bgmPath: string
+  bgmVolume: number
+  cloudMusicID: string
+  cloudTextStyleID: string
+  subtitleFontSize: number
+  subtitleColor: string
+  borderColor: string
+  borderWidth: number
+  subtitlePosY: number
+  maxCharsPerLine: number
+  titleEnabled: boolean
+  titleFontSize: number
+  titleColor: string
+  titlePosY: number
+  disclaimerEnabled: boolean
+  disclaimerText: string
+  disclaimerFontSize: number
+  disclaimerPosY: number
+  isBuiltin: boolean
+}
+
+export interface BatchRuleBuildRequest {
+  rule: EditRule
+  rootDir?: string
+  namePrefix: string
+  titles?: string[]
+  scripts: string[]
+  mediaPaths: string[]
+  voice?: string
+  bgmPath?: string
+  enableTTS: boolean
+  overwrite: boolean
+}
+
+export interface QCReport {
+  videoID: string
+  videoPath: string
+  expectedChars: number
+  actualChars: number
+  durationSec: number
+  expectedDurSec: number
+  durationDeltaSec: number
+  width: number
+  height: number
+  hasAudio: boolean
+  similarity: number
+  threshold: number
+  asrTranscript: string
+  status: 'PASS' | 'FAIL' | 'WARN' | string
+  reasons: string[]
+}
+
+export interface OpsWorkInput {
+  workID: string
+  title: string
+  playCount: number
+  likeCount: number
+  finishRate: number
+  bounceRate2s: number
+  publishedAt: string
+  shareURL: string
+}
+
+export interface AutoExportJianyingRequest {
+  draftName: string
+  draftPath?: string
+  outputDir?: string
+  outputName?: string
+  jianyingExe?: string
+  timeoutSec?: number
+  returnHome?: boolean
+  dryRun?: boolean
+}
+
+export interface AutoExportJianyingResult {
+  draftName: string
+  outputPath: string
+  exportDir?: string
+  durationSec: number
+  fileSize: number
+  elapsedSec: number
+  dryRun?: boolean
+  steps: string[]
+}
+
+export interface OpsRecommendation {
+  medianPlays: number
+  top3Pin: OpsWorkInput[]
+  lowPerform: OpsWorkInput[]
+  remakeHook: OpsWorkInput[]
+}
+
+export interface CoverDesignRequest {
+  topic: string
+  script: string
+  videoStyle: string
+  colorHint: string
+  aspect: '16:9' | '3:4'
+  skillName: string
+  skillRules: string
+  keepCopy: boolean
+}
+
 export interface ViralOptimizeRound {
   round: number
   score: number
@@ -1074,6 +1289,7 @@ export interface ASRModelEnvStatus {
   funasrInstalled: boolean
   modelscopeInstalled: boolean
   torchInstalled: boolean
+  fbankBackendOK?: boolean
   modelDir: string
   modelDirASCII: boolean
   senseVoiceFound: boolean

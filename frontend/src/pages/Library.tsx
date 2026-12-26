@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Film, FolderOpen, Image as ImageIcon, Maximize2, Send, Trash2, X } from 'lucide-react'
+import { Check, Copy, Film, FolderOpen, Image as ImageIcon, Loader2, Maximize2, Send, ShieldCheck, Trash2, X } from 'lucide-react'
 import { app, formatDuration, parseTags } from '../api'
 import { AppleSelect } from '../components/AppleSelect'
 import { Lightbox } from '../components/Lightbox'
 import { FALLBACK_PLATFORMS, platformLabel } from '../lib/platforms'
-import type { AccountRecord, PlatformSpec, PostDTO, VideoDTO } from '../types'
+import type { AccountRecord, PlatformSpec, PostDTO, QCReport, VideoDTO } from '../types'
 
 interface LibraryProps {
   refreshToken: number
@@ -32,6 +32,8 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
   const [pubAccountID, setPubAccountID] = useState('')
   const [pubScheduledAt, setPubScheduledAt] = useState('')
   const [notice, setNotice] = useState('')
+  const [qcRunning, setQcRunning] = useState(false)
+  const [qcReport, setQcReport] = useState<QCReport | null>(null)
   const [lightbox, setLightbox] = useState<{ src: string; kind: 'image' | 'video'; title: string; filePath?: string } | null>(null)
 
   async function reload() {
@@ -66,6 +68,7 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
     setXhsTitle(v.xhsTitle)
     setXhsBody(v.xhsBody)
     setXhsTags(parseTags(v.xhsTags).join(', '))
+    setQcReport(null)
     setNotice('')
   }
 
@@ -374,6 +377,27 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
                   </button>
                   <button
                     type="button"
+                    disabled={qcRunning}
+                    onClick={async () => {
+                      setQcRunning(true)
+                      setQcReport(null)
+                      try {
+                        const rep = await app()?.RunVideoQualityCheck(selected.id, 0.72, true)
+                        if (rep) setQcReport(rep)
+                      } catch (e) {
+                        setNotice('质检失败：' + String(e))
+                      } finally {
+                        setQcRunning(false)
+                      }
+                    }}
+                    className="apple-btn-secondary flex items-center justify-center gap-1 px-2.5 py-2 text-[12px]"
+                    title="成片自动质检（时长差 + ASR 文案相似度）"
+                  >
+                    {qcRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                    质检
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => app()?.OpenPathInExplorer(selected.videoPath)}
                     className="apple-btn-secondary flex flex-1 items-center justify-center gap-1.5 py-2 text-[12px]"
                   >
@@ -388,6 +412,36 @@ export function Library({ refreshToken, onJobCreated }: LibraryProps) {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {qcReport && (
+                  <div className={`rounded-xl border p-3 text-[11.5px] ${
+                    qcReport.status === 'PASS'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : qcReport.status === 'WARN'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                        : 'border-red-500/40 bg-red-500/10 text-red-500'
+                  }`}>
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>质检结果：{qcReport.status === 'PASS' ? '通过' : qcReport.status === 'WARN' ? '警告（未回读ASR）' : '不通过'}</span>
+                      <span className="tabular-nums">
+                        {qcReport.actualChars > 0 ? `相似度 ${(qcReport.similarity * 100).toFixed(1)}%` : '仅物理探测'}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-3 text-[11px] opacity-85">
+                      <span>实测 {qcReport.durationSec.toFixed(1)}s</span>
+                      <span>预期 {qcReport.expectedDurSec.toFixed(1)}s</span>
+                      <span>差值 {qcReport.durationDeltaSec.toFixed(2)}s</span>
+                      <span>音轨 {qcReport.hasAudio ? '正常' : '缺失'}</span>
+                    </div>
+                    {qcReport.reasons.length > 0 && (
+                      <div className="mt-1 text-[11px]">说明：{qcReport.reasons.join('；')}</div>
+                    )}
+                    {qcReport.asrTranscript && (
+                      <div className="mt-1.5 line-clamp-3 rounded bg-black/10 p-1.5 text-[10.5px] opacity-85">
+                        ASR 回读：{qcReport.asrTranscript}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-4">

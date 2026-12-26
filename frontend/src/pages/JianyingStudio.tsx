@@ -18,8 +18,12 @@ import {
   X,
 } from 'lucide-react'
 import { app, formatDuration } from '../api'
+import { JianyingRulePanel } from '../components/JianyingRulePanel'
 import type {
   AppToast,
+  AutoExportJianyingResult,
+  BatchCloneJianyingResult,
+  BGMTrack,
   DraftInspection,
   DraftMediaClip,
   DraftSummary,
@@ -27,6 +31,7 @@ import type {
   JianyingStatusDTO,
   SpeakerOption,
   TextEdit,
+  VoiceOption,
 } from '../types'
 
 interface JianyingStudioProps {
@@ -34,7 +39,7 @@ interface JianyingStudioProps {
   onNotify?: (t: Omit<AppToast, 'id'>) => void
 }
 
-type TabKey = 'drafts' | 'voices' | 'export'
+type TabKey = 'drafts' | 'rules' | 'batch' | 'voices' | 'export'
 
 export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProps) {
   const [tab, setTab] = useState<TabKey>('drafts')
@@ -46,6 +51,9 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
   const [drafts, setDrafts] = useState<DraftSummary[]>([])
   const [loadingDrafts, setLoadingDrafts] = useState(false)
   const [inspectingPath, setInspectingPath] = useState('')
+  const [autoExportingPath, setAutoExportingPath] = useState('')
+  const [autoExportResult, setAutoExportResult] = useState<AutoExportJianyingResult | null>(null)
+  const [autoExportOutDir, setAutoExportOutDir] = useState('')
   const [inspection, setInspection] = useState<DraftInspection | null>(null)
   const [textDrafts, setTextDrafts] = useState<Record<string, string>>({})
   const [savingTexts, setSavingTexts] = useState(false)
@@ -70,6 +78,21 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
   const [scriptText, setScriptText] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportResult, setExportResult] = useState<ExportDraftResult | null>(null)
+
+  // Batch Template Clone tab
+  const [tplDir, setTplDir] = useState('')
+  const [batchPrefix, setBatchPrefix] = useState('批量成片')
+  const [batchScriptsText, setBatchScriptsText] = useState('第一句强钩子开场\n第二句痛点解析\n第三句行动引导\n---\n另一条爆款开头\n核心方法拆解\n关注收藏不迷路')
+  const [batchEnableTTS, setBatchEnableTTS] = useState(true)
+  const [batchVoice, setBatchVoice] = useState('sami:zh_male_vopyounan')
+  const [batchRate, setBatchRate] = useState('+0%')
+  const [batchGapMs, setBatchGapMs] = useState(180)
+  const [batchBGM, setBatchBGM] = useState('')
+  const [batchBGMVol, setBatchBGMVol] = useState(0.2)
+  const [voices, setVoices] = useState<VoiceOption[]>([])
+  const [bgmList, setBgmList] = useState<BGMTrack[]>([])
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [batchResult, setBatchResult] = useState<BatchCloneJianyingResult | null>(null)
 
   const refreshStatusAndDrafts = useCallback(async () => {
     setLoadingStatus(true)
@@ -106,6 +129,8 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
   useEffect(() => {
     refreshStatusAndDrafts()
     loadSpeakers()
+    app()?.ListVoices().then((v) => v && setVoices(v)).catch(() => {})
+    app()?.ListBGMTracks().then((b) => b && setBgmList(b)).catch(() => {})
   }, [refreshStatusAndDrafts, loadSpeakers])
 
   async function handleInspect(d: DraftSummary) {
@@ -125,6 +150,33 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
       setErrorMsg('解析草稿失败：' + String(e))
     } finally {
       setInspectingPath('')
+    }
+  }
+
+  async function handleAutoExportDraft(d: DraftSummary) {
+    setAutoExportingPath(d.path)
+    setAutoExportResult(null)
+    setErrorMsg('')
+    try {
+      const res = await app()?.AutoExportJianyingDraft({
+        draftName: d.name,
+        draftPath: d.path,
+        outputDir: autoExportOutDir.trim() || undefined,
+        returnHome: true,
+        timeoutSec: 300,
+      })
+      if (res) {
+        setAutoExportResult(res)
+        onNotify?.({
+          kind: 'success',
+          title: '剪映自动导出完成',
+          message: `${res.draftName} → ${res.outputPath || '已完成'}`,
+        })
+      }
+    } catch (e) {
+      setErrorMsg('自动导出失败：' + String(e))
+    } finally {
+      setAutoExportingPath('')
     }
   }
 
@@ -277,6 +329,8 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
             {(
               [
                 { id: 'drafts', label: '本地草稿箱 & 编辑' },
+                { id: 'rules', label: '规则自动剪辑 & 云端库' },
+                { id: 'batch', label: '模板批量克隆' },
                 { id: 'voices', label: '剪映音色试听' },
                 { id: 'export', label: '一键导出草稿' },
               ] as const
@@ -370,13 +424,62 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
           </div>
         )}
 
+        {autoExportResult && (
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-[12px] text-emerald-700 dark:text-emerald-300">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-medium">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>自动导出成功：{autoExportResult.draftName}</span>
+                {autoExportResult.durationSec > 0 && (
+                  <span className="tabular-nums opacity-80">· {formatDuration(autoExportResult.durationSec)}</span>
+                )}
+                {autoExportResult.fileSize > 0 && (
+                  <span className="tabular-nums opacity-80">· {(autoExportResult.fileSize / (1024 * 1024)).toFixed(2)} MB</span>
+                )}
+                <span className="tabular-nums opacity-80">· 耗时 {autoExportResult.elapsedSec.toFixed(1)}s</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {autoExportResult.outputPath && (
+                  <button
+                    type="button"
+                    onClick={() => app()?.OpenPathInExplorer(autoExportResult.outputPath)}
+                    className="apple-btn-secondary flex items-center gap-1 px-2.5 py-1 text-[11px]"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    打开成片位置
+                  </button>
+                )}
+                <button type="button" onClick={() => setAutoExportResult(null)} className="rounded p-0.5 hover:bg-emerald-500/15">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {autoExportResult.outputPath && (
+              <div className="mt-1 truncate font-mono text-[11px] opacity-90">{autoExportResult.outputPath}</div>
+            )}
+          </div>
+        )}
+
         {/* TAB A: Drafts & Decrypt Edit */}
         {tab === 'drafts' && (
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
             <section className="apple-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-card-subtle)] px-5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card-subtle)] px-5 py-3">
                 <h2 className="text-[14px] font-semibold">本机剪映草稿列表</h2>
-                <span className="tabular-nums text-[11.5px] text-[var(--ink-tertiary)]">{drafts.length} 个草稿</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    title="选择自动导出 MP4 保存目录（避免 C 盘空间不足）"
+                    onClick={async () => {
+                      const dir = await app()?.SelectDirectory('选择导出 MP4 保存目录', autoExportOutDir)
+                      if (dir) setAutoExportOutDir(dir)
+                    }}
+                    className="apple-btn-secondary max-w-[180px] truncate px-2 py-1 text-[11px]"
+                  >
+                    {autoExportOutDir ? `存至：${autoExportOutDir.split(/[\\/]/).pop()}` : '默认导出目录'}
+                  </button>
+                  <span className="tabular-nums text-[11.5px] text-[var(--ink-tertiary)]">{drafts.length} 个草稿</span>
+                </div>
               </div>
               {loadingDrafts ? (
                 <div className="flex items-center justify-center py-16 text-[12.5px] text-[var(--ink-tertiary)]">
@@ -432,15 +535,31 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
                             )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={inspectingPath === d.path}
-                          onClick={() => handleInspect(d)}
-                          className="apple-btn-secondary flex shrink-0 items-center gap-1 px-3 py-1.5 text-[11.5px]"
-                        >
-                          {inspectingPath === d.path && <Loader2 className="h-3 w-3 animate-spin" />}
-                          解析查看
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!!autoExportingPath}
+                            onClick={() => handleAutoExportDraft(d)}
+                            title="Win32 + Win10/11 原生 OCR 自动打开剪映 11.x 导出 MP4（执行期间请勿动鼠标）"
+                            className="apple-btn-primary flex shrink-0 items-center gap-1 px-2.5 py-1.5 text-[11.5px]"
+                          >
+                            {autoExportingPath === d.path ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <FileOutput className="h-3 w-3" />
+                            )}
+                            {autoExportingPath === d.path ? '导出中…' : '自动导出'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={inspectingPath === d.path}
+                            onClick={() => handleInspect(d)}
+                            className="apple-btn-secondary flex shrink-0 items-center gap-1 px-3 py-1.5 text-[11.5px]"
+                          >
+                            {inspectingPath === d.path && <Loader2 className="h-3 w-3 animate-spin" />}
+                            解析查看
+                          </button>
+                        </div>
                       </div>
                     )
                   })}
@@ -818,6 +937,229 @@ export function JianyingStudio({ defaultDraftDir, onNotify }: JianyingStudioProp
                   <FolderOpen className="h-3.5 w-3.5" />
                   打开草稿目录
                 </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'rules' && (
+          <JianyingRulePanel
+            defaultDraftDir={defaultDraftDir || status?.draftsRoot}
+            onNotify={onNotify}
+            onDraftsChanged={refreshStatusAndDrafts}
+          />
+        )}
+
+        {tab === 'batch' && (
+          <section className="apple-card flex flex-col gap-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">
+                  明文剪映模板 · 批量文案/节奏自动克隆
+                </h2>
+                <p className="mt-0.5 text-[12px] text-[var(--ink-secondary)]">
+                  保留模板原有轨道、字体、描边、位置与特效；按 <code className="rounded bg-[var(--bg-input)] px-1">---</code> 拆分多条文案，一键批量配音并克隆生成独立剪映草稿
+                </p>
+              </div>
+              <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-600 dark:text-amber-400">
+                仅支持明文草稿模板（加密草稿 e0005 请先在剪映 5.9 另存为明文）
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[12px] text-[var(--ink-secondary)]">选择母版明文草稿</label>
+                <select
+                  value={tplDir}
+                  onChange={(e) => setTplDir(e.target.value)}
+                  className="apple-input w-full px-3 py-2 text-[12.5px]"
+                >
+                  <option value="">请选择一个明文草稿作为模板…</option>
+                  {drafts.filter((d) => !d.isEncrypted).map((d) => (
+                    <option key={d.path} value={d.path}>
+                      {d.name}（{d.trackCount} 轨 · {d.segmentCount} 片段）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] text-[var(--ink-secondary)]">输出草稿名称前缀</label>
+                <input
+                  value={batchPrefix}
+                  onChange={(e) => setBatchPrefix(e.target.value)}
+                  placeholder="例如：情感干货批量"
+                  className="apple-input w-full px-3 py-2 text-[12.5px]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+              <label className="flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px]">
+                <input
+                  type="checkbox"
+                  checked={batchEnableTTS}
+                  onChange={(e) => setBatchEnableTTS(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                />
+                自动合成 AI 配音
+              </label>
+              <select
+                value={batchVoice}
+                disabled={!batchEnableTTS}
+                onChange={(e) => setBatchVoice(e.target.value)}
+                className="apple-input px-2.5 py-2 text-[12px]"
+              >
+                {speakers.length > 0 && (
+                  <optgroup label="剪映云端音色 (SAMI)">
+                    {speakers.map((s) => (
+                      <option key={s.id} value={`sami:${s.id}`}>[剪映] {s.name}</option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="免费 Edge / 本地音色">
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>{v.name}</option>
+                  ))}
+                </optgroup>
+              </select>
+              <select
+                value={batchRate}
+                disabled={!batchEnableTTS}
+                onChange={(e) => setBatchRate(e.target.value)}
+                className="apple-input px-2.5 py-2 text-[12px]"
+              >
+                {['-15%', '-5%', '+0%', '+10%', '+20%', '+30%'].map((r) => (
+                  <option key={r} value={r}>语速 {r}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={0}
+                max={800}
+                step={20}
+                value={batchGapMs}
+                onChange={(e) => setBatchGapMs(Number(e.target.value))}
+                className="apple-input px-3 py-2 text-[12px]"
+                placeholder="句间停顿 ms"
+                title="字幕行间节奏停顿(ms)"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={bgmList.some((b) => b.filePath === batchBGM) ? batchBGM : ''}
+                onChange={(e) => setBatchBGM(e.target.value)}
+                className="apple-input min-w-[200px] px-3 py-1.5 text-[12px]"
+              >
+                <option value="">保留原模板 BGM（或从 BGM 库选）</option>
+                {bgmList.map((b) => (
+                  <option key={b.id} value={b.filePath}>[{b.category}] {b.name}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = await app()?.SelectAudioFile()
+                  if (p) setBatchBGM(p)
+                }}
+                className="apple-btn-secondary px-3 py-1.5 text-[12px]"
+              >
+                {batchBGM ? `BGM：${batchBGM.split(/[\\/]/).pop()}` : '本地选 BGM'}
+              </button>
+              {batchBGM && (
+                <>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={batchBGMVol}
+                    onChange={(e) => setBatchBGMVol(Number(e.target.value))}
+                    className="apple-slider w-28"
+                  />
+                  <span className="tabular-nums text-[11.5px] text-[var(--ink-secondary)]">{Math.round(batchBGMVol * 100)}%</span>
+                  <button type="button" onClick={() => setBatchBGM('')} className="text-[11px] text-[var(--ink-tertiary)]">清除</button>
+                </>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 flex items-center justify-between text-[12px] text-[var(--ink-secondary)]">
+                <span>批量文案列表（每条之间用单独一行 <code className="rounded bg-[var(--bg-input)] px-1">---</code> 分隔，每条内按换行切字幕）</span>
+                <span className="tabular-nums text-[var(--accent)]">
+                  共 {batchScriptsText.split(/^---$/m).map((s) => s.trim()).filter(Boolean).length} 条
+                </span>
+              </label>
+              <textarea
+                rows={8}
+                value={batchScriptsText}
+                onChange={(e) => setBatchScriptsText(e.target.value)}
+                className="apple-input w-full resize-y px-3 py-2 font-mono text-[12px] leading-relaxed"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={batchRunning || !tplDir}
+                onClick={async () => {
+                  const scripts = batchScriptsText.split(/^---$/m).map((s) => s.trim()).filter(Boolean)
+                  if (scripts.length === 0) return
+                  setBatchRunning(true)
+                  setBatchResult(null)
+                  setErrorMsg('')
+                  try {
+                    const res = await app()?.BatchCloneJianyingTemplates({
+                      templateDir: tplDir,
+                      rootDir: defaultDraftDir || status?.draftsRoot || '',
+                      namePrefix: batchPrefix.trim() || '批量草稿',
+                      scripts,
+                      voice: batchVoice,
+                      rate: batchRate,
+                      gapMs: batchGapMs,
+                      bgmPath: batchBGM,
+                      bgmVolume: batchBGMVol,
+                      enableTTS: batchEnableTTS,
+                      overwrite: true,
+                    })
+                    if (res) {
+                      setBatchResult(res)
+                      onNotify?.({
+                        kind: res.created.length > 0 ? 'success' : 'error',
+                        title: `批量克隆完成：成功 ${res.created.length} 个`,
+                        message: res.errors.length > 0 ? `${res.errors.length} 条存在异常` : '打开剪映即可直接预览精剪',
+                      })
+                      refreshStatusAndDrafts()
+                    }
+                  } catch (e) {
+                    setErrorMsg('批量克隆失败：' + String(e))
+                  } finally {
+                    setBatchRunning(false)
+                  }
+                }}
+                className="apple-btn-primary flex items-center gap-2 px-5 py-2 text-[13px]"
+              >
+                {batchRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileOutput className="h-4 w-4" />}
+                {batchRunning ? '批量克隆生成中…' : '一键批量克隆剪映草稿'}
+              </button>
+            </div>
+
+            {batchResult && (
+              <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-[12px]">
+                <div className="font-semibold text-[var(--status-green)]">
+                  已生成 {batchResult.created.length} 个草稿{batchResult.errors.length > 0 ? `，失败 ${batchResult.errors.length} 条` : ''}
+                </div>
+                {batchResult.created.map((c) => (
+                  <div key={c.draftPath} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5">
+                    <span className="truncate font-medium">{c.draftName}（{c.durationSec.toFixed(1)}s · {c.subtitleCount} 条字幕）</span>
+                    <button type="button" onClick={() => app()?.OpenPathInExplorer(c.draftPath)} className="shrink-0 text-[11px] text-[var(--accent)] hover:underline">
+                      打开目录
+                    </button>
+                  </div>
+                ))}
+                {batchResult.errors.map((er, i) => (
+                  <div key={i} className="text-[11.5px] text-red-500">{er}</div>
+                ))}
               </div>
             )}
           </section>

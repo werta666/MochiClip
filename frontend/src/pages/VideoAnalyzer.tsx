@@ -14,8 +14,14 @@ import {
   ScanSearch,
   Sparkles,
 } from 'lucide-react'
-import { app } from '../api'
-import type { AppToast, VideoAnalysisResult, VideoCloneBlueprint } from '../types'
+import { app, onEvent } from '../api'
+import type {
+  AccountRecord,
+  AppToast,
+  CreatorVideoItem,
+  VideoAnalysisResult,
+  VideoCloneBlueprint,
+} from '../types'
 
 interface VideoAnalyzerProps {
   injectedAnalysisID?: string
@@ -58,6 +64,32 @@ export function VideoAnalyzer({
   const [activeTab, setActiveTab] = useState<'breakdown' | 'clone'>('breakdown')
   const [copiedKey, setCopiedKey] = useState('')
   const [lightboxURL, setLightboxURL] = useState('')
+
+  // Douyin Share Link & Creator Batch Download state
+  const [dlOpen, setDlOpen] = useState(false)
+  const [dlMode, setDlMode] = useState<'single' | 'creator'>('single')
+  const [shareInput, setShareInput] = useState('')
+  const [singleDownloading, setSingleDownloading] = useState(false)
+  const [creatorURL, setCreatorURL] = useState('')
+  const [creatorMax, setCreatorMax] = useState(30)
+  const [minLikes, setMinLikes] = useState(1000)
+  const [fetchingCreator, setFetchingCreator] = useState(false)
+  const [creatorVideos, setCreatorVideos] = useState<CreatorVideoItem[]>([])
+  const [selectedAwemeIDs, setSelectedAwemeIDs] = useState<Set<string>>(new Set())
+  const [batchDownloading, setBatchDownloading] = useState(false)
+  const [downloadedMap, setDownloadedMap] = useState<Record<string, string>>({})
+  const [dlLog, setDlLog] = useState('')
+  const [dyAccountID, setDyAccountID] = useState('')
+
+  useEffect(() => {
+    app()?.ListAccounts().then((accs) => {
+      const dy = (accs as AccountRecord[] | undefined)?.find((a) => a.platform === 'douyin')
+      if (dy) setDyAccountID(dy.id)
+    }).catch(() => {})
+    return onEvent<{ line: string }>('analyzer:creator_log', (evt) => {
+      if (evt?.line) setDlLog(evt.line)
+    })
+  }, [])
 
   // Clean start: only load a historical analysis when explicitly opened from 「历史进度」.
   useEffect(() => {
@@ -169,6 +201,239 @@ export function VideoAnalyzer({
 
       <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="flex w-full min-w-0 flex-col gap-5">
+          {/* Douyin Share Link / Creator Batch Download Panel */}
+          <section className="apple-card min-w-0 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setDlOpen((v) => !v)}
+                className="flex items-center gap-2 text-[13px] font-semibold text-[var(--ink-primary)]"
+              >
+                <Download className="h-4 w-4 text-[var(--accent)]" />
+                抖音链接解析下载 / 博主主页按赞批量下载
+                {dlOpen ? <ChevronUp className="h-3.5 w-3.5 text-[var(--ink-tertiary)]" /> : <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-tertiary)]" />}
+              </button>
+              {dlOpen && (
+                <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-input)] p-0.5 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setDlMode('single')}
+                    className={`rounded-md px-2.5 py-1 font-medium ${dlMode === 'single' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'}`}
+                  >
+                    单条分享口令
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDlMode('creator')}
+                    className={`rounded-md px-2.5 py-1 font-medium ${dlMode === 'creator' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'}`}
+                  >
+                    博主主页批量筛选
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {dlOpen && dlMode === 'single' && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  value={shareInput}
+                  onChange={(e) => setShareInput(e.target.value)}
+                  placeholder="粘贴抖音分享口令 / v.douyin.com 短链 / douyin.com/video/... 链接"
+                  className="apple-input min-w-[260px] flex-1 px-3 py-2 text-[12px]"
+                />
+                <button
+                  type="button"
+                  disabled={singleDownloading || !shareInput.trim()}
+                  onClick={async () => {
+                    setSingleDownloading(true)
+                    setErrorMsg('')
+                    setDlLog('正在解析分享链接并去水印下载…')
+                    try {
+                      const res = await app()?.DownloadHotTrendVideo(shareInput.trim(), '', dyAccountID)
+                      if (res?.filePath) {
+                        setVideoPath(res.filePath)
+                        setDlLog(`已下载并载入：${res.fileName}`)
+                        onNotify({ kind: 'success', title: '无水印下载完成', message: `已自动填入解析框：${res.fileName}` })
+                      }
+                    } catch (e) {
+                      setDlLog('')
+                      setErrorMsg('解析下载失败：' + String(e))
+                    } finally {
+                      setSingleDownloading(false)
+                    }
+                  }}
+                  className="apple-btn-primary flex shrink-0 items-center gap-1.5 px-4 py-2 text-[12px]"
+                >
+                  {singleDownloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  解析下载并载入
+                </button>
+              </div>
+            )}
+
+            {dlOpen && dlMode === 'creator' && (
+              <div className="mt-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={creatorURL}
+                    onChange={(e) => setCreatorURL(e.target.value)}
+                    placeholder="粘贴博主主页链接（https://www.douyin.com/user/... 或短链）"
+                    className="apple-input min-w-[240px] flex-1 px-3 py-2 text-[12px]"
+                  />
+                  <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)]">
+                    <span>抓取上限</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={80}
+                      value={creatorMax}
+                      onChange={(e) => setCreatorMax(Number(e.target.value) || 30)}
+                      className="apple-input w-16 px-2 py-1.5 text-center tabular-nums text-[12px]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={fetchingCreator || !creatorURL.trim()}
+                    onClick={async () => {
+                      setFetchingCreator(true)
+                      setErrorMsg('')
+                      setCreatorVideos([])
+                      setDlLog('正在抓取博主作品列表…')
+                      try {
+                        const list = await app()?.FetchDouyinCreatorVideos(creatorURL.trim(), dyAccountID, creatorMax)
+                        const items = list || []
+                        setCreatorVideos(items)
+                        setSelectedAwemeIDs(new Set(items.filter((x) => x.likeCount >= minLikes).map((x) => x.awemeID)))
+                        setDlLog(`已获取 ${items.length} 条作品`)
+                      } catch (e) {
+                        setDlLog('')
+                        setErrorMsg('抓取博主主页失败：' + String(e))
+                      } finally {
+                        setFetchingCreator(false)
+                      }
+                    }}
+                    className="apple-btn-primary flex shrink-0 items-center gap-1.5 px-4 py-2 text-[12px]"
+                  >
+                    {fetchingCreator ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanSearch className="h-3.5 w-3.5" />}
+                    抓取作品
+                  </button>
+                </div>
+
+                {creatorVideos.length > 0 && (() => {
+                  const qualified = creatorVideos.filter((v) => v.likeCount >= minLikes)
+                  return (
+                    <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[var(--ink-secondary)]">最低点赞筛选 ≥</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            value={minLikes}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value) || 0)
+                              setMinLikes(val)
+                              setSelectedAwemeIDs(new Set(creatorVideos.filter((x) => x.likeCount >= val).map((x) => x.awemeID)))
+                            }}
+                            className="apple-input w-24 px-2 py-1 tabular-nums text-[12px]"
+                          />
+                          <span className="text-[var(--ink-tertiary)]">
+                            符合 {qualified.length} / {creatorVideos.length} 条（低于阈值自动跳过）
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={batchDownloading || selectedAwemeIDs.size === 0}
+                          onClick={async () => {
+                            const chosen = creatorVideos.filter((v) => selectedAwemeIDs.has(v.awemeID))
+                            setBatchDownloading(true)
+                            setErrorMsg('')
+                            try {
+                              const res = await app()?.BatchDownloadDouyinVideos(chosen, minLikes, dyAccountID)
+                              if (res) {
+                                const nextMap = { ...downloadedMap }
+                                for (const d of res.downloaded) {
+                                  if (d.awemeID) nextMap[d.awemeID] = d.filePath
+                                }
+                                setDownloadedMap(nextMap)
+                                if (res.downloaded[0]?.filePath) {
+                                  setVideoPath(res.downloaded[0].filePath)
+                                }
+                                onNotify({
+                                  kind: res.downloaded.length > 0 ? 'success' : 'error',
+                                  title: `批量下载完成：成功 ${res.downloaded.length} 条`,
+                                  message: `跳过 ${res.skipped} 条（低于 ${minLikes} 赞）${res.errors.length > 0 ? ` · 失败 ${res.errors.length} 条` : ''}`,
+                                })
+                                setDlLog(`完成：下载 ${res.downloaded.length} 条，跳过 ${res.skipped} 条`)
+                              }
+                            } catch (e) {
+                              setErrorMsg('批量下载失败：' + String(e))
+                            } finally {
+                              setBatchDownloading(false)
+                            }
+                          }}
+                          className="apple-btn-primary flex items-center gap-1.5 px-3.5 py-1.5 text-[12px]"
+                        >
+                          {batchDownloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                          批量下载达标 ({selectedAwemeIDs.size})
+                        </button>
+                      </div>
+
+                      <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                        {creatorVideos.map((v) => {
+                          const ok = v.likeCount >= minLikes
+                          const checked = selectedAwemeIDs.has(v.awemeID)
+                          const localFile = downloadedMap[v.awemeID]
+                          return (
+                            <div
+                              key={v.awemeID}
+                              className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] ${
+                                ok ? 'border-[var(--border-hairline)] bg-[var(--bg-card)]' : 'border-transparent bg-[var(--bg-card)]/40 opacity-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!ok}
+                                onChange={(e) => {
+                                  const next = new Set(selectedAwemeIDs)
+                                  if (e.target.checked) next.add(v.awemeID)
+                                  else next.delete(v.awemeID)
+                                  setSelectedAwemeIDs(next)
+                                }}
+                                className="h-3.5 w-3.5 accent-[var(--accent)]"
+                              />
+                              <span className="min-w-0 flex-1 truncate text-[var(--ink-primary)]">{v.title || v.awemeID}</span>
+                              <span className={`shrink-0 tabular-nums font-semibold ${ok ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'}`}>
+                                {v.likeCount >= 10000 ? `${(v.likeCount / 10000).toFixed(1)}w 赞` : `${v.likeCount} 赞`}
+                              </span>
+                              {v.durationSec > 0 && (
+                                <span className="shrink-0 tabular-nums text-[var(--ink-tertiary)]">{Math.round(v.durationSec)}s</span>
+                              )}
+                              {localFile && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVideoPath(localFile)}
+                                  className="shrink-0 rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] text-[var(--accent)]"
+                                >
+                                  载入解析
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                })()}
+              </div>
+            )}
+
+            {dlOpen && dlLog && (
+              <div className="mt-2 truncate text-[11.5px] text-[var(--accent)]">{dlLog}</div>
+            )}
+          </section>
+
           {/* Input Card */}
           <section className="apple-card min-w-0 p-4">
             <div className="flex flex-wrap items-center gap-2.5">

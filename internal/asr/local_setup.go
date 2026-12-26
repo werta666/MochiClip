@@ -175,6 +175,7 @@ type ASRModelEnvStatus struct {
 	FunasrInstalled     bool   `json:"funasrInstalled"`
 	ModelscopeInstalled bool   `json:"modelscopeInstalled"`
 	TorchInstalled      bool   `json:"torchInstalled"`
+	FbankBackendOK      bool   `json:"fbankBackendOK"`
 	ModelDir            string `json:"modelDir"`
 	ModelDirASCII       bool   `json:"modelDirASCII"`
 	SenseVoiceFound     bool   `json:"senseVoiceFound"`
@@ -285,7 +286,7 @@ func DetectLocalASREnv(pythonPath, modelDir string) ASRModelEnvStatus {
 	st.PythonPath = py
 	st.PythonOK = true
 
-	probeCode := `import importlib.util, json, sys; print(json.dumps({"ver": f"{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}", "major": sys.version_info[0], "minor": sys.version_info[1], "funasr": bool(importlib.util.find_spec("funasr")), "modelscope": bool(importlib.util.find_spec("modelscope")), "torch": bool(importlib.util.find_spec("torch"))}))`
+	probeCode := `import importlib.util, json, sys; print(json.dumps({"ver": f"{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}", "major": sys.version_info[0], "minor": sys.version_info[1], "funasr": bool(importlib.util.find_spec("funasr")), "modelscope": bool(importlib.util.find_spec("modelscope")), "torch": bool(importlib.util.find_spec("torch")), "fbank": bool(importlib.util.find_spec("torchaudio") or importlib.util.find_spec("kaldi_native_fbank"))}))`
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, py, "-c", probeCode)
@@ -303,25 +304,29 @@ func DetectLocalASREnv(pythonPath, modelDir string) ASRModelEnvStatus {
 		FunASR     bool   `json:"funasr"`
 		ModelScope bool   `json:"modelscope"`
 		Torch      bool   `json:"torch"`
+		Fbank      bool   `json:"fbank"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(out), &parsed) == nil {
 		st.PythonVersion = parsed.Ver
 		st.FunasrInstalled = parsed.FunASR
 		st.ModelscopeInstalled = parsed.ModelScope
 		st.TorchInstalled = parsed.Torch
+		st.FbankBackendOK = parsed.Fbank
 		if parsed.Major == 3 && parsed.Minor >= 13 {
 			st.PythonVersionWarn = fmt.Sprintf("检测到 Python %s；PyTorch/FunASR 在 Windows 上通常仅稳定支持 Python 3.10–3.12", parsed.Ver)
 		}
 	}
 
-	st.Ready = st.PythonOK && st.FunasrInstalled && st.ModelscopeInstalled && st.SenseVoiceFound
+	st.Ready = st.PythonOK && st.FunasrInstalled && st.ModelscopeInstalled && st.FbankBackendOK && st.SenseVoiceFound
 	switch {
 	case st.Ready && st.VADFound:
 		st.Summary = "本地 FunASR SenseVoice-Small + FSMN-VAD 自动切分已就绪，无需重复安装"
 	case st.Ready:
 		st.Summary = "SenseVoice-Small 已就绪（建议补装 FSMN-VAD 以增强自动切分）"
 	case !st.FunasrInstalled || !st.ModelscopeInstalled:
-		st.Summary = "缺少 Python 依赖（funasr / modelscope），可点击一键国内源安装"
+		st.Summary = "缺少 Python 依赖（funasr / modelscope / kaldi-native-fbank），可点击一键国内源安装"
+	case !st.FbankBackendOK:
+		st.Summary = "缺少音频特征提取后端（kaldi-native-fbank / torchaudio），请点击一键国内源补装"
 	case !st.SenseVoiceFound:
 		st.Summary = "依赖已就绪，待从 ModelScope 国内源拉取 SenseVoice-Small 模型（约 280MB）"
 	default:
@@ -369,6 +374,9 @@ func InstallLocalASREnv(ctx context.Context, pythonPath, modelDir string, onProg
 	}
 	if !st.ModelscopeInstalled {
 		missingPkgs = append(missingPkgs, "modelscope")
+	}
+	if !st.FbankBackendOK {
+		missingPkgs = append(missingPkgs, "kaldi-native-fbank")
 	}
 	if len(missingPkgs) > 0 {
 		reportProgress(onProgress, 10, fmt.Sprintf("正在使用清华国内源安装 %s …", strings.Join(missingPkgs, "、")))

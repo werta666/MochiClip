@@ -31,9 +31,11 @@ const (
 )
 
 var (
-	reDeviceID = regexp.MustCompile(`device_id\\&#\*(\d+)`)
-	reDeviceIDRaw = regexp.MustCompile(`device_id&#\*(\d+)`)
-	reLogIID   = regexp.MustCompile(`iid=(\d+)`)
+	reDeviceID     = regexp.MustCompile(`device_id\\&#\*(\d+)`)
+	reDeviceIDRaw  = regexp.MustCompile(`device_id&#\*(\d+)`)
+	reLogDeviceID  = regexp.MustCompile(`"?device_id"?\s*[:=]\s*"?(\d{6,})`)
+	reLogIID       = regexp.MustCompile(`iid=(\d+)`)
+	reLogInstallID = regexp.MustCompile(`"?(?:install_id|iid)"?\s*[:=]\s*"?(\d{6,})`)
 )
 
 // LocalConfig holds Jianying device identifiers extracted from local client data.
@@ -113,16 +115,27 @@ func DetectLocalConfigFrom(userDataDir string) LocalConfig {
 			logs = append(logs, logFile{path: filepath.Join(logDir, e.Name()), mtime: info.ModTime()})
 		}
 		sort.Slice(logs, func(i, j int) bool { return logs[i].mtime.After(logs[j].mtime) })
-		limit := min(len(logs), 5)
+		limit := min(len(logs), 8)
 		for _, lf := range logs[:limit] {
 			f, fErr := os.Open(lf.path)
 			if fErr != nil {
 				continue
 			}
-			chunk, _ := io.ReadAll(io.LimitReader(f, 1_000_000))
+			chunk, _ := io.ReadAll(io.LimitReader(f, 2_000_000))
 			_ = f.Close()
-			if m := reLogIID.FindSubmatch(chunk); len(m) >= 2 {
-				cfg.IID = string(m[1])
+			if cfg.DeviceID == "" {
+				if m := reLogDeviceID.FindSubmatch(chunk); len(m) >= 2 {
+					cfg.DeviceID = string(m[1])
+				}
+			}
+			if cfg.IID == "" {
+				if m := reLogIID.FindSubmatch(chunk); len(m) >= 2 {
+					cfg.IID = string(m[1])
+				} else if m := reLogInstallID.FindSubmatch(chunk); len(m) >= 2 {
+					cfg.IID = string(m[1])
+				}
+			}
+			if cfg.DeviceID != "" && cfg.IID != "" {
 				break
 			}
 		}

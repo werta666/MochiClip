@@ -781,6 +781,16 @@ CREATE TABLE IF NOT EXISTS bgm_tracks (
 	tags TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS cover_templates (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	category TEXT NOT NULL DEFAULT '自定义',
+	aspect TEXT NOT NULL DEFAULT '16:9',
+	config_json TEXT NOT NULL DEFAULT '{}',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
@@ -3071,5 +3081,63 @@ func (s *Store) UpsertBGMTrack(t BGMTrack) error {
 
 func (s *Store) DeleteBGMTrack(id string) error {
 	_, err := s.db.Exec(`DELETE FROM bgm_tracks WHERE id = ?`, id)
+	return err
+}
+
+// CoverTemplate stores a user-saved or AI-generated Canvas cover design template.
+type CoverTemplate struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Category   string `json:"category"`
+	Aspect     string `json:"aspect"`
+	ConfigJSON string `json:"configJSON"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
+}
+
+func (s *Store) ListCoverTemplates() ([]CoverTemplate, error) {
+	rows, err := s.db.Query(`SELECT id, name, category, aspect, config_json, created_at, updated_at FROM cover_templates ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]CoverTemplate, 0)
+	for rows.Next() {
+		var t CoverTemplate
+		if err := rows.Scan(&t.ID, &t.Name, &t.Category, &t.Aspect, &t.ConfigJSON, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertCoverTemplate(t CoverTemplate) error {
+	now := time.Now().Format(time.RFC3339)
+	if strings.TrimSpace(t.CreatedAt) == "" {
+		t.CreatedAt = now
+	}
+	t.UpdatedAt = now
+	if strings.TrimSpace(t.Category) == "" {
+		t.Category = "自定义"
+	}
+	if strings.TrimSpace(t.Aspect) == "" {
+		t.Aspect = "16:9"
+	}
+	_, err := s.db.Exec(`INSERT INTO cover_templates (id, name, category, aspect, config_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			category = excluded.category,
+			aspect = excluded.aspect,
+			config_json = excluded.config_json,
+			updated_at = excluded.updated_at`,
+		t.ID, t.Name, t.Category, t.Aspect, t.ConfigJSON, t.CreatedAt, t.UpdatedAt,
+	)
+	return err
+}
+
+func (s *Store) DeleteCoverTemplate(id string) error {
+	_, err := s.db.Exec(`DELETE FROM cover_templates WHERE id = ?`, id)
 	return err
 }

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" role="img" aria-label="MochiClip 五阶段自动化创作流水线">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="c1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="c2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="c3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="c4" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="c5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="260" rx="20" fill="url(#bg)" stroke="#1f2937" stroke-width="1.5"/>
+  <!-- Connecting glow line -->
+  <line x1="120" y1="112" x2="1080" y2="112" stroke="url(#line)" stroke-width="2" stroke-opacity="0.45"/>
+
+  <!-- Card 1: Script & Strategy -->
+  <g transform="translate(36, 44)">
+    <rect width="196" height="172" rx="16" fill="url(#c1)" stroke="#06b6d4" stroke-opacity="0.45" stroke-width="1.2"/>
+    <circle cx="98" cy="54" r="24" fill="#06b6d4" fill-opacity="0.14" stroke="#06b6d4" stroke-opacity="0.65" stroke-width="1.5"/>
+    <path d="M98 40 l3.5 9.5 9.5 3.5 -9.5 3.5 -3.5 9.5 -3.5 -9.5 -9.5 -3.5 9.5 -3.5 z" fill="none" stroke="#67e8f9" stroke-width="2" stroke-linejoin="round"/>
+    <text x="98" y="106" text-anchor="middle" fill="#67e8f9" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif" font-size="11" font-weight="700" letter-spacing="1.6">01 · SCRIPT</text>
+    <text x="98" y="130" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="15" font-weight="600">策划与文案</text>
+    <text x="98" y="152" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="11.5">热点 / 观点 / 拆解</text>
+  </g>
+
+  <!-- Chevron 1 -->
+  <path d="M244 122 l9 8 -9 8" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+
+  <!-- Card 2: Visual & Storyboard -->
+  <g transform="translate(269, 44)">
+    <rect width="196" height="172" rx="16" fill="url(#c2)" stroke="#8b5cf6" stroke-opacity="0.45" stroke-width="1.2"/>
+    <circle cx="98" cy="54" r="24" fill="#8b5cf6" fill-opacity="0.14" stroke="#8b5cf6" stroke-opacity="0.65" stroke-width="1.5"/>
+    <rect x="85" y="43" width="22" height="17" rx="3" fill="none" stroke="#c4b5fd" stroke-width="2"/>
+    <path d="M90 60 v4 a2 2 0 0 0 2 2 h17 a2 2 0 0 0 2 -2 v-14" fill="none" stroke="#a78bfa" stroke-width="1.6"/>
+    <circle cx="92" cy="49" r="2" fill="#c4b5fd"/>
+    <text x="98" y="106" text-anchor="middle" fill="#c4b5fd" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif" font-size="11" font-weight="700" letter-spacing="1.6">02 · VISUAL</text>
+    <text x="98" y="130" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="15" font-weight="600">画面与资产</text>
+    <text x="98" y="152" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="11.5">AI 生图视频 / 64 画风</text>
+  </g>
+
+  <!-- Chevron 2 -->
+  <path d="M477 122 l9 8 -9 8" fill="none" stroke="#818cf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+
+  <!-- Card 3: Voice & Subtitle -->
+  <g transform="translate(502, 44)">
+    <rect width="196" height="172" rx="16" fill="url(#c3)" stroke="#14b8a6" stroke-opacity="0.45" stroke-width="1.2"/>
+    <circle cx="98" cy="54" r="24" fill="#14b8a6" fill-opacity="0.14" stroke="#14b8a6" stroke-opacity="0.65" stroke-width="1.5"/>
+    <path d="M84 54 v-1 M90 48 v12 M96 42 v24 M102 46 v16 M108 50 v8 M112 53 v2" fill="none" stroke="#5eead4" stroke-width="2.4" stroke-linecap="round"/>
+    <text x="98" y="106" text-anchor="middle" fill="#5eead4" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif" font-size="11" font-weight="700" letter-spacing="1.6">03 · VOICE</text>
+    <text x="98" y="130" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="15" font-weight="600">配音与字幕</text>
+    <text x="98" y="152" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="11.5">多引擎 TTS / ASR 识别</text>
+  </g>
+
+  <!-- Chevron 3 -->
+  <path d="M710 122 l9 8 -9 8" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+
+  <!-- Card 4: Render & Export -->
+  <g transform="translate(735, 44)">
+    <rect width="196" height="172" rx="16" fill="url(#c4)" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.2"/>
+    <circle cx="98" cy="54" r="24" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1.5"/>
+    <rect x="83" y="45" width="30" height="7" rx="2" fill="none" stroke="#7dd3fc" stroke-width="1.8"/>
+    <rect x="83" y="56" width="18" height="7" rx="2" fill="#38bdf8" fill-opacity="0.5" stroke="#7dd3fc" stroke-width="1.5"/>
+    <line x1="99" y1="39" x2="99" y2="69" stroke="#f8fafc" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="98" y="106" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif" font-size="11" font-weight="700" letter-spacing="1.6">04 · RENDER</text>
+    <text x="98" y="130" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="15" font-weight="600">剪辑与成片</text>
+    <text x="98" y="152" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="11.5">FFmpeg / 剪映直出 / 质检</text>
+  </g>
+
+  <!-- Chevron 4 -->
+  <path d="M943 122 l9 8 -9 8" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+
+  <!-- Card 5: Publish & Grow -->
+  <g transform="translate(968, 44)">
+    <rect width="196" height="172" rx="16" fill="url(#c5)" stroke="#10b981" stroke-opacity="0.45" stroke-width="1.2"/>
+    <circle cx="98" cy="54" r="24" fill="#10b981" fill-opacity="0.14" stroke="#10b981" stroke-opacity="0.65" stroke-width="1.5"/>
+    <path d="M84 62 l8 -8 6 5 12 -14" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M104 45 h6 v6" fill="none" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="98" y="106" text-anchor="middle" fill="#6ee7b7" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif" font-size="11" font-weight="700" letter-spacing="1.6">05 · GROW</text>
+    <text x="98" y="130" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="15" font-weight="600">分发与复盘</text>
+    <text x="98" y="152" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="11.5">15 平台发布 / 留存诊断</text>
+  </g>
+</svg>

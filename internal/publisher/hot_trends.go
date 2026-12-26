@@ -599,11 +599,11 @@ func parseDouhotCapturedJSON(reqURL string, raw []byte, seqIdx int) []HotTrendDa
 				if timeText == "" {
 					timeText = lastTrendDate(m)
 				}
+				id := firstStr(m, "item_id", "aweme_id")
 				target := firstStr(m, "item_url", "url")
-				if target == "" {
-					if id := firstStr(m, "item_id", "aweme_id"); id != "" {
-						target = "https://www.douyin.com/video/" + id
-					}
+				// Prefer stable Douyin video share URL over expiring signed CDN stream URLs.
+				if id != "" && (target == "" || IsDirectVideoURL(target)) {
+					target = "https://www.douyin.com/video/" + id
 				}
 				out = append(out, HotTrendData{
 					Source:     "douyin_treasure",

@@ -16,10 +16,22 @@ import type {
   AppSettings,
   AssemblePreview,
   BGMTrack,
+  BatchCloneJianyingRequest,
+  BatchCloneJianyingResult,
+  AutoExportJianyingRequest,
+  AutoExportJianyingResult,
+  BatchDownloadResult,
+  BatchRuleBuildRequest,
+  CloudLibrarySnapshot,
   CopySkill,
   CoverCopyResult,
+  CoverDesignRequest,
+  CoverDesignSpec,
   CoverSkillEnvStatus,
+  CoverTemplate,
   CreationHistoryDTO,
+  CreatorVideoItem,
+  EditRule,
   DouhotStatus,
   DouyinDownloadResult,
   DraftInspection,
@@ -36,6 +48,8 @@ import type {
   LLMModel,
   MCPStatusDTO,
   MediaEnv,
+  OpsRecommendation,
+  QCReport,
   SaveCoverResult,
   MediaModel,
   MediaModelTestResult,
@@ -375,8 +389,24 @@ interface WailsApp {
   OpenBGMDir: () => Promise<void>
   DetectCoverSkillEnv: (configuredDir: string) => Promise<CoverSkillEnvStatus>
   GenerateCoverCopy: (topic: string, script: string, preset: string) => Promise<CoverCopyResult>
+  GenerateCoverDesign: (req: CoverDesignRequest) => Promise<CoverDesignSpec>
+  ListCoverTemplates: () => Promise<CoverTemplate[]>
+  SaveCoverTemplate: (tpl: CoverTemplate) => Promise<CoverTemplate>
+  DeleteCoverTemplate: (id: string) => Promise<void>
   SaveCoverPNG: (dataURL: string, fileName: string, targetDir: string) => Promise<SaveCoverResult>
   OpenCoversDir: () => Promise<void>
+  BatchCloneJianyingTemplates: (req: BatchCloneJianyingRequest) => Promise<BatchCloneJianyingResult>
+  FetchDouyinCreatorVideos: (profileURL: string, accountID: string, maxItems: number) => Promise<CreatorVideoItem[]>
+  BatchDownloadDouyinVideos: (items: CreatorVideoItem[], minLikes: number, accountID: string) => Promise<BatchDownloadResult>
+  LoadJianyingCloudLibraries: (configuredDir: string) => Promise<CloudLibrarySnapshot>
+  ListJianyingEditRules: () => Promise<EditRule[]>
+  SaveJianyingEditRule: (rule: EditRule) => Promise<EditRule[]>
+  DeleteJianyingEditRule: (id: string) => Promise<EditRule[]>
+  BatchBuildJianyingByRule: (req: BatchRuleBuildRequest) => Promise<BatchCloneJianyingResult>
+  RunVideoQualityCheck: (videoID: string, threshold: number, runASR: boolean) => Promise<QCReport>
+  GetAccountOpsRecommendations: (accountID: string) => Promise<OpsRecommendation>
+  DetectJianyingExePath: () => Promise<string>
+  AutoExportJianyingDraft: (req: AutoExportJianyingRequest) => Promise<AutoExportJianyingResult>
 }
 
 interface WailsRuntime {

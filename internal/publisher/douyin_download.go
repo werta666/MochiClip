@@ -18,7 +18,10 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
-const douyinUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+const (
+	douyinUA       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	douyinMobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
+)
 
 // DouyinDownloadRequest configures a Douyin/Douhot video download.
 type DouyinDownloadRequest struct {
@@ -43,7 +46,8 @@ type DouyinDownloadResult struct {
 var (
 	firstHTTPURLRe = regexp.MustCompile(`https?://[^\s"'<>]+`)
 	awemePathIDRe  = regexp.MustCompile(`/(?:video|note)/(\d{8,24})`)
-	awemeQueryIDRe = regexp.MustCompile(`(?:modal_id|aweme_id|item_id)=(\d{8,24})`)
+	awemeQueryIDRe = regexp.MustCompile(`(?:modal_id|aweme_id|item_id|video_id|vid)=(\d{8,24})`)
+	routerDataRe   = regexp.MustCompile(`window\._ROUTER_DATA\s*=\s*(\{.+?\})\s*;?\s*</script>`)
 	invalidFileRe  = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
 	multiSpaceRe   = regexp.MustCompile(`[\s_]+`)
 )
@@ -184,6 +188,95 @@ func ExtractPlayURLFromAwemeJSON(raw []byte) (playURL, title, awemeID string) {
 		}
 	}
 	return "", title, awemeID
+}
+
+// ParseSharePageHTML extracts watermark-free play URL, title, and aweme ID from iesdouyin mobile share page HTML.
+func ParseSharePageHTML(html string) (playURL, title, awemeID string) {
+	m := routerDataRe.FindStringSubmatch(html)
+	if len(m) < 2 {
+		return "", "", ""
+	}
+	var root map[string]any
+	if err := json.Unmarshal([]byte(m[1]), &root); err != nil {
+		return "", "", ""
+	}
+	loader, _ := root["loaderData"].(map[string]any)
+	for _, v := range loader {
+		vm, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		infoRes, _ := vm["videoInfoRes"].(map[string]any)
+		if infoRes == nil {
+			continue
+		}
+		items, _ := infoRes["item_list"].([]any)
+		if len(items) == 0 {
+			continue
+		}
+		b, err := json.Marshal(map[string]any{"aweme_list": items})
+		if err != nil {
+			continue
+		}
+		u, t, id := ExtractPlayURLFromAwemeJSON(b)
+		if u != "" {
+			return u, t, id
+		}
+	}
+	return "", "", ""
+}
+
+// ResolveShortDouyinLink follows redirects on short links (e.g. v.douyin.com) using a mobile UA.
+func ResolveShortDouyinLink(ctx context.Context, rawURL string) string {
+	client := &http.Client{Timeout: 10 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return rawURL
+	}
+	req.Header.Set("User-Agent", douyinMobileUA)
+	resp, err := client.Do(req)
+	if err != nil {
+		return rawURL
+	}
+	_ = resp.Body.Close()
+	if resp.Request != nil && resp.Request.URL != nil {
+		return resp.Request.URL.String()
+	}
+	return rawURL
+}
+
+// ResolveViaSharePage fetches https://www.iesdouyin.com/share/video/<awemeID>/ without login
+// and extracts a fresh watermark-free playback URL.
+func ResolveViaSharePage(ctx context.Context, awemeID string) (playURL, title string, err error) {
+	id := strings.TrimSpace(awemeID)
+	if id == "" {
+		return "", "", errors.New("缺少视频 ID")
+	}
+	shareURL := "https://www.iesdouyin.com/share/video/" + id + "/"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, shareURL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("User-Agent", douyinMobileUA)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("分享页解析 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", "", err
+	}
+	u, t, _ := ParseSharePageHTML(string(body))
+	if u == "" {
+		return "", t, errors.New("分享页未解析到有效无水印播放地址")
+	}
+	return u, t, nil
 }
 
 func pickURLList(v any) string {
@@ -332,11 +425,20 @@ func (n *NativeRodPublisher) DownloadDouyinVideo(ctx context.Context, req Douyin
 		return nil, err
 	}
 
+	// Resolve short share links (v.douyin.com) first without launching a browser.
+	if strings.Contains(strings.ToLower(target), "v.douyin.com") {
+		logf("正在解析抖音短链接获取分享视频地址...")
+		if resolved := ResolveShortDouyinLink(ctx, target); resolved != "" {
+			target = resolved
+		}
+	}
+
 	awemeID := ExtractAwemeID(target)
 	cookieHeader := cookieFileHeader(req.CookiePath)
+	isDirect := IsDirectVideoURL(target)
 
-	// Fast path: direct video stream URL.
-	if IsDirectVideoURL(target) {
+	// Fast path 1: direct video stream URL.
+	if isDirect {
 		cleanURL := StripDouyinWatermark(target)
 		fileName := SafeDouyinFilename(req.TitleHint, awemeID)
 		destPath := filepath.Join(destDir, fileName)
@@ -357,13 +459,43 @@ func (n *NativeRodPublisher) DownloadDouyinVideo(ctx context.Context, req Douyin
 				AwemeID:     awemeID,
 			}, nil
 		}
-		// Fallback on 403/401: direct signed URL may be expired or tied to browser cookies/session.
-		if awemeID != "" {
-			logf("直链下载被拦截，正在通过无头浏览器刷新视频地址...")
-			target = "https://www.douyin.com/video/" + awemeID
-		} else {
-			logf("直链下载被拦截，正在通过浏览器上下文重试下载...")
+		// Never navigate headless Chrome to an expiring signed CDN URL (causes ERR_HTTP_RESPONSE_CODE_FAILURE).
+		if awemeID == "" {
+			return nil, fmt.Errorf("直链已失效且缺少视频 ID（%v），请点击「获取当前广场」刷新后再下载，或直接粘贴抖音分享口令", err)
 		}
+		logf("直链已过期或被拦截，正在通过分享页解析无水印地址...")
+		target = "https://www.douyin.com/video/" + awemeID
+		isDirect = false
+	}
+
+	// Fast path 2: official mobile share page parser (iesdouyin.com/share/video/<id>/, no login needed).
+	if awemeID != "" {
+		logf("正在通过抖音分享页解析无水印视频...")
+		if playURL, shareTitle, sErr := ResolveViaSharePage(ctx, awemeID); sErr == nil && playURL != "" {
+			title := strings.TrimSpace(req.TitleHint)
+			if title == "" {
+				title = shareTitle
+			}
+			fileName := SafeDouyinFilename(title, awemeID)
+			destPath := filepath.Join(destDir, fileName)
+			logf("分享页解析成功，正在下载 " + fileName + "...")
+			if size, dErr := DownloadDirectVideo(ctx, playURL, destPath, cookieHeader); dErr == nil {
+				logf("下载完成")
+				return &DouyinDownloadResult{
+					FilePath:    destPath,
+					FileName:    fileName,
+					SourceURL:   target,
+					ResolvedURL: playURL,
+					SizeBytes:   size,
+					AwemeID:     awemeID,
+				}, nil
+			}
+		}
+	}
+
+	// Never launch Chrome navigation against a raw direct CDN URL.
+	if isDirect {
+		return nil, errors.New("无法下载过期视频直链，请刷新热点列表或粘贴抖音分享链接")
 	}
 
 	// Headless Rod resolution path reusing NativeRodPublisher browser setup.

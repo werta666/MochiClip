@@ -38,6 +38,9 @@ func TestDouyinURLHelpersAndWatermarkStrip(t *testing.T) {
 	if id := ExtractAwemeID("https://www.douyin.com/jingxuan?modal_id=7412345678901234567"); id != "7412345678901234567" {
 		t.Fatalf("ExtractAwemeID query = %q", id)
 	}
+	if id := ExtractAwemeID("https://v3-web.douyinvod.com/abc/video.mp4?video_id=7499999999999999999&a=1"); id != "7499999999999999999" {
+		t.Fatalf("ExtractAwemeID video_id = %q", id)
+	}
 
 	name := SafeDouyinFilename(`狗粮: 怎么选? / 避坑指南 #养狗`, "7400000000000000001")
 	if strings.ContainsAny(name, `<>:"/\|?*#`) || !strings.HasSuffix(name, "_7400000000000000001.mp4") {
@@ -116,5 +119,16 @@ func TestDownloadDirectVideoAndPublisherFastPath(t *testing.T) {
 	// Verify HTML response is rejected.
 	if _, err := DownloadDirectVideo(context.Background(), srv.URL+"/html", filepath.Join(destDir, "bad.mp4"), ""); err == nil {
 		t.Fatalf("expected HTML response to fail")
+	}
+}
+
+func TestParseSharePageHTML(t *testing.T) {
+	html := `<html><script>window._ROUTER_DATA = {"loaderData":{"video_(id)/page":{"videoInfoRes":{"item_list":[{"aweme_id":"7455566677788899900","desc":"测试分享页解析","video":{"play_addr":{"url_list":["https://aweme.snssdk.com/aweme/v1/playwm/?video_id=abc"]}}}]}}}};</script></html>`
+	playURL, title, id := ParseSharePageHTML(html)
+	if id != "7455566677788899900" || title != "测试分享页解析" {
+		t.Fatalf("unexpected share meta: id=%q title=%q", id, title)
+	}
+	if playURL != "https://aweme.snssdk.com/aweme/v1/play/?video_id=abc" {
+		t.Fatalf("expected watermark-stripped share playURL, got %q", playURL)
 	}
 }

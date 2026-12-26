@@ -560,6 +560,9 @@ export function Settings({ settings, mediaEnv, onSaved }: SettingsProps) {
                         <span className={`rounded-md border px-2 py-0.5 ${asrEnv.modelscopeInstalled ? 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400' : 'border-[var(--border-hairline)] text-[var(--ink-tertiary)]'}`}>
                           modelscope {asrEnv.modelscopeInstalled ? '已装' : '未装'}
                         </span>
+                        <span className={`rounded-md border px-2 py-0.5 ${asrEnv.fbankBackendOK ? 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400' : 'border-amber-500/30 text-amber-600 dark:text-amber-400'}`}>
+                          fbank后端 {asrEnv.fbankBackendOK ? '已装' : '缺失(kaldi)'}
+                        </span>
                         <span className={`rounded-md border px-2 py-0.5 ${asrEnv.senseVoiceFound ? 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400' : 'border-[var(--border-hairline)] text-[var(--ink-tertiary)]'}`}>
                           SenseVoiceSmall {asrEnv.senseVoiceFound ? '已存在' : '待下载'}
                         </span>
